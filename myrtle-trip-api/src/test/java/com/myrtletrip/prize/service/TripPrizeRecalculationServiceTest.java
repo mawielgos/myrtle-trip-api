@@ -1,0 +1,351 @@
+package com.myrtletrip.prize.service;
+
+import com.myrtletrip.event.model.RoundEventType;
+import com.myrtletrip.games.dto.RoundGameResult;
+import com.myrtletrip.games.dto.TeamGameResult;
+import com.myrtletrip.games.service.RoundGameScoringService;
+import com.myrtletrip.player.entity.Player;
+import com.myrtletrip.prize.dto.PrizeRecalculationResponse;
+import com.myrtletrip.prize.dto.PrizeWinningResponse;
+import com.myrtletrip.prize.entity.PrizeSchedule;
+import com.myrtletrip.prize.entity.PrizeSchedulePayout;
+import com.myrtletrip.prize.entity.PrizeWinning;
+import com.myrtletrip.prize.entity.TripPlayerPayoutStatus;
+import com.myrtletrip.prize.model.PrizeResultScope;
+import com.myrtletrip.prize.repository.PrizeScheduleRepository;
+import com.myrtletrip.prize.repository.PrizeWinningRepository;
+import com.myrtletrip.prize.repository.TripPlayerPayoutStatusRepository;
+import com.myrtletrip.round.entity.Round;
+import com.myrtletrip.round.entity.RoundTeamPlayer;
+import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
+import com.myrtletrip.scoreentry.entity.Scorecard;
+import com.myrtletrip.scoreentry.repository.ScorecardRepository;
+import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
+import com.myrtletrip.standings.dto.TournamentStandingsResponse;
+import com.myrtletrip.standings.service.TournamentStandingsService;
+import com.myrtletrip.trip.entity.Trip;
+import com.myrtletrip.trip.entity.TripStatus;
+import com.myrtletrip.trip.repository.TripRepository;
+import com.myrtletrip.trip.service.TripEditingGuardService;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class TripPrizeRecalculationServiceTest {
+    private static final long TRIP_ID = 101L;
+    private static final long ROUND_ID = 13L;
+    private static final String NET = TripPrizeService.TOURNAMENT_LOW_NET_GAME_KEY;
+    private static final String GROSS = TripPrizeService.TOURNAMENT_LOW_GROSS_GAME_KEY;
+    private static final String ROUND_NET = TripPrizeService.buildRoundEventGameKey(1, RoundEventType.INDIVIDUAL_LOW_NET);
+    private static final String ROUND_GROSS = TripPrizeService.buildRoundEventGameKey(1, RoundEventType.INDIVIDUAL_LOW_GROSS);
+    private static final String TEAM = TripPrizeService.buildRoundEventGameKey(1, RoundEventType.TEAM_TWO_MAN_LOW_NET);
+
+    @Test
+    void provisionalTournamentDoesNotPayEvenWhenPlayersHavePositions() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 100, 40), schedule(GROSS, null, 80, 20));
+        f.standings("LOW_NET", false, row(1, 1), row(2, 2));
+        f.standings("LOW_GROSS", false, row(2, 1), row(1, 2));
+
+        PrizeRecalculationResponse result = f.service.recalculate(TRIP_ID);
+
+        assertWinnings(result);
+        assertTrue(result.getPlayerTotals().isEmpty());
+        assertEquals(0, result.getTotalAmount().signum());
+        verify(f.winnings).deleteByTrip_Id(TRIP_ID);
+        verify(f.winnings).saveAll(List.of());
+    }
+
+    @Test
+    void netAndGrossTournamentPayTheirOwnRankingsAndAggregateByPlayer() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 100, 40), schedule(GROSS, null, 80, 20));
+        f.standings("LOW_NET", true, row(1, 1), row(2, 2));
+        f.standings("LOW_GROSS", true, row(2, 1), row(1, 2));
+
+        PrizeRecalculationResponse result = f.service.recalculate(TRIP_ID);
+
+        assertWinnings(result, win(NET, 1, 1, 100), win(NET, 2, 2, 40),
+                win(GROSS, 2, 1, 80), win(GROSS, 1, 2, 20));
+        assertPlayerTotal(result, 1, 120);
+        assertPlayerTotal(result, 2, 120);
+        assertEquals(0, result.getTotalAmount().compareTo(BigDecimal.valueOf(240)));
+        assertTrue(result.getWinnings().stream().allMatch(w -> w.getRoundId() == null));
+    }
+
+    @Test
+    void tiedTournamentPlayersSplitTheOccupiedPlacesAndUnrankedPlayersReceiveNothing() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 100, 40, 20));
+        f.standings("LOW_NET", true, row(1, 1), row(2, 1), row(3, 3), row(4, null));
+
+        PrizeRecalculationResponse result = f.service.recalculate(TRIP_ID);
+
+        assertWinnings(result, win(NET, 1, 1, 70), win(NET, 2, 1, 70), win(NET, 3, 3, 20));
+        assertEquals(0, result.getTotalAmount().compareTo(BigDecimal.valueOf(160)));
+    }
+
+    @Test
+    void twoPlayersTiedForOnlyPaidPlaceShareThatPrize() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 90));
+        f.standings("LOW_NET", true, row(1, 1), row(2, 1), row(3, 3));
+
+        assertWinnings(f.service.recalculate(TRIP_ID), win(NET, 1, 1, 45), win(NET, 2, 1, 45));
+    }
+
+    @Test
+    void individualRoundGrossAndNetUseDifferentScoresAndSkipMissingScores() {
+        Fixture f = new Fixture();
+        Round round = round(true);
+        f.schedules(schedule(ROUND_NET, round, 30, 10), schedule(ROUND_GROSS, round, 50, 20));
+        List<Scorecard> cards = List.of(card(f.players[0], 80, 70), card(f.players[1], 76, 72),
+                card(f.players[2], null, null));
+        when(f.cards.findByRound_Id(ROUND_ID)).thenReturn(cards);
+
+        PrizeRecalculationResponse result = f.service.recalculate(TRIP_ID);
+
+        assertWinnings(result, win(ROUND_NET, 1, 1, 30), win(ROUND_NET, 2, 2, 10),
+                win(ROUND_GROSS, 2, 1, 50), win(ROUND_GROSS, 1, 2, 20));
+        assertTrue(result.getWinnings().stream().allMatch(w ->
+                Long.valueOf(ROUND_ID).equals(w.getRoundId()) && Integer.valueOf(1).equals(w.getRoundNumber())));
+        assertPlayerTotal(result, 1, 50);
+        assertPlayerTotal(result, 2, 60);
+    }
+
+    @Test
+    void tiedTeamsReceiveSplitPerPlayerPayouts() {
+        Fixture f = new Fixture();
+        PrizeSchedule teamSchedule = schedule(TEAM, round(true), 40, 20);
+        teamSchedule.setResultScope(PrizeResultScope.TEAM);
+        f.schedules(teamSchedule);
+        RoundGameResult game = new RoundGameResult();
+        game.setTeams(List.of(team(21L, 1), team(22L, 1)));
+        when(f.games.getRoundResult(ROUND_ID, RoundEventType.TEAM_TWO_MAN_LOW_NET)).thenReturn(game);
+        List<RoundTeamPlayer> teamA = List.of(member(f.players[0]), member(f.players[1]));
+        List<RoundTeamPlayer> teamB = List.of(member(f.players[2]), member(f.players[3]));
+        when(f.teamPlayers.findByRoundTeam_IdOrderByPlayerOrderAsc(21L)).thenReturn(teamA);
+        when(f.teamPlayers.findByRoundTeam_IdOrderByPlayerOrderAsc(22L)).thenReturn(teamB);
+
+        PrizeRecalculationResponse result = f.service.recalculate(TRIP_ID);
+
+        assertWinnings(result, win(TEAM, 1, 1, 30), win(TEAM, 2, 1, 30),
+                win(TEAM, 3, 1, 30), win(TEAM, 4, 1, 30));
+        assertEquals(0, result.getTotalAmount().compareTo(BigDecimal.valueOf(120)));
+    }
+
+    @Test
+    void ignoresInactiveSchedulesEmptyPayoutsAndUnfinalizedRounds() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 100), schedule(GROSS, null), schedule(ROUND_NET, round(false), 30));
+        when(f.prizes.getActivePrizeScheduleKeys(TRIP_ID)).thenReturn(Set.of(GROSS, ROUND_NET));
+
+        assertWinnings(f.service.recalculate(TRIP_ID));
+
+        verifyNoInteractions(f.standings, f.cards, f.games);
+    }
+
+    @Test
+    void correctionReplacesPriorWinningsAndRepeatedCalculationDoesNotDuplicateResults() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 100, 40));
+        f.standings("LOW_NET", true, row(1, 1), row(2, 2));
+        assertWinnings(f.service.recalculate(TRIP_ID), win(NET, 1, 1, 100), win(NET, 2, 2, 40));
+
+        f.standings("LOW_NET", true, row(2, 1), row(1, 2));
+        for (int i = 0; i < 2; i++) {
+            assertWinnings(f.service.recalculate(TRIP_ID), win(NET, 2, 1, 100), win(NET, 1, 2, 40));
+        }
+
+        InOrder order = inOrder(f.winnings);
+        for (int i = 0; i < 3; i++) {
+            order.verify(f.winnings).deleteByTrip_Id(TRIP_ID);
+            order.verify(f.winnings).saveAll(anyList());
+        }
+        order.verifyNoMoreInteractions();
+    }
+
+    @Test
+    void lockedCompletedTripRejectsRecalculationBeforeDeletingExistingWinnings() {
+        Fixture f = new Fixture();
+        when(f.trip.getStatus()).thenReturn(TripStatus.COMPLETE);
+        when(f.trip.getCorrectionMode()).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> f.service.recalculate(TRIP_ID));
+        verifyNoInteractions(f.winnings);
+
+        when(f.trip.getCorrectionMode()).thenReturn(true);
+        f.schedules(schedule(NET, null, 100));
+        f.standings("LOW_NET", true, row(1, 1));
+
+        assertWinnings(f.service.recalculate(TRIP_ID), win(NET, 1, 1, 100));
+        verify(f.winnings).deleteByTrip_Id(TRIP_ID);
+    }
+
+    @Test
+    void persistedWinningsReadIncludesPaidStatusAndAggregatesWithoutRecalculating() {
+        Fixture f = new Fixture();
+        PrizeWinning first = persistedWinning(f.players[0], NET, 100);
+        PrizeWinning second = persistedWinning(f.players[0], GROSS, 80);
+        PrizeWinning third = persistedWinning(f.players[1], NET, 40);
+        when(f.winnings.findByTrip_IdOrderByGameKeyAscSourceRankAscPlayer_DisplayNameAsc(TRIP_ID))
+                .thenReturn(List.of(first, second, third));
+        TripPlayerPayoutStatus paid = new TripPlayerPayoutStatus();
+        paid.setPlayer(f.players[0]);
+        paid.setPaid(true);
+        LocalDateTime paidAt = LocalDateTime.of(2027, 9, 5, 12, 0);
+        paid.setPaidAt(paidAt);
+        when(f.payoutStatuses.findByTrip_Id(TRIP_ID)).thenReturn(List.of(paid));
+
+        PrizeRecalculationResponse result = f.service.getCurrentWinnings(TRIP_ID);
+
+        assertPlayerTotal(result, 1, 180);
+        assertPlayerTotal(result, 2, 40);
+        assertEquals(Boolean.TRUE, result.getPlayerTotals().get(0).getPaid());
+        assertEquals(paidAt, result.getPlayerTotals().get(0).getPaidAt());
+        assertEquals(Boolean.FALSE, result.getPlayerTotals().get(1).getPaid());
+        assertNull(result.getPlayerTotals().get(1).getPaidAt());
+        verify(f.winnings, never()).deleteByTrip_Id(anyLong());
+        verify(f.winnings, never()).saveAll(anyList());
+    }
+
+    private static String win(String key, long playerId, int rank, int amount) {
+        return key + ":" + playerId + ":" + rank + ":" + amount;
+    }
+
+    private static void assertWinnings(PrizeRecalculationResponse result, String... expected) {
+        List<PrizeWinningResponse> rows = result.getWinnings();
+        assertEquals(expected.length, rows.size(), "Unexpected or duplicate prize rows");
+        assertEquals(Set.of(expected), rows.stream()
+                .map(w -> win(w.getGameKey(), w.getPlayerId(), w.getSourceRank(), w.getAmount().intValueExact()))
+                .collect(Collectors.toSet()));
+    }
+
+    private static void assertPlayerTotal(PrizeRecalculationResponse result, long playerId, int amount) {
+        assertEquals(0, result.getPlayerTotals().stream()
+                .filter(player -> player.getPlayerId().equals(playerId)).findFirst().orElseThrow()
+                .getTotalAmount().compareTo(BigDecimal.valueOf(amount)));
+    }
+
+    private static PrizeSchedule schedule(String key, Round round, int... amounts) {
+        PrizeSchedule schedule = new PrizeSchedule();
+        schedule.setGameKey(key);
+        schedule.setGameName(key);
+        schedule.setRound(round);
+        schedule.setResultScope(PrizeResultScope.PLAYER);
+        for (int i = 0; i < amounts.length; i++) {
+            PrizeSchedulePayout payout = new PrizeSchedulePayout();
+            payout.setPrizeSchedule(schedule);
+            payout.setFinishingPlace(i + 1);
+            payout.setAmountPerPlayer(BigDecimal.valueOf(amounts[i]));
+            schedule.getPayouts().add(payout);
+        }
+        return schedule;
+    }
+
+    private static Round round(boolean finalized) {
+        Round round = mock(Round.class);
+        when(round.getId()).thenReturn(ROUND_ID);
+        when(round.getRoundNumber()).thenReturn(1);
+        when(round.getFinalized()).thenReturn(finalized);
+        return round;
+    }
+
+    private static TournamentStandingRowResponse row(long id, Integer rank) {
+        TournamentStandingRowResponse row = new TournamentStandingRowResponse();
+        row.setPlayerId(id);
+        row.setPlayerName("Player " + id);
+        row.setPosition(rank);
+        return row;
+    }
+
+    private static Scorecard card(Player player, Integer gross, Integer net) {
+        Scorecard card = new Scorecard();
+        card.setPlayer(player);
+        card.setGrossScore(gross);
+        card.setNetScore(net);
+        return card;
+    }
+
+    private static TeamGameResult team(long id, int rank) {
+        TeamGameResult team = new TeamGameResult();
+        team.setTeamId(id);
+        team.setTeamName("Team " + id);
+        team.setPlacement(rank);
+        return team;
+    }
+
+    private static RoundTeamPlayer member(Player player) {
+        RoundTeamPlayer member = new RoundTeamPlayer();
+        member.setPlayer(player);
+        return member;
+    }
+
+    private static PrizeWinning persistedWinning(Player player, String key, int amount) {
+        PrizeWinning winning = new PrizeWinning();
+        winning.setPlayer(player);
+        winning.setGameKey(key);
+        winning.setGameName(key);
+        winning.setSourceRank(1);
+        winning.setAmount(BigDecimal.valueOf(amount));
+        return winning;
+    }
+
+    private static final class Fixture {
+        private final Trip trip = mock(Trip.class);
+        private final TripRepository trips = mock(TripRepository.class);
+        private final PrizeScheduleRepository scheduleRepository = mock(PrizeScheduleRepository.class);
+        private final PrizeWinningRepository winnings = mock(PrizeWinningRepository.class);
+        private final RoundGameScoringService games = mock(RoundGameScoringService.class);
+        private final RoundTeamPlayerRepository teamPlayers = mock(RoundTeamPlayerRepository.class);
+        private final ScorecardRepository cards = mock(ScorecardRepository.class);
+        private final TournamentStandingsService standings = mock(TournamentStandingsService.class);
+        private final TripPrizeService prizes = mock(TripPrizeService.class);
+        private final TripPlayerPayoutStatusRepository payoutStatuses = mock(TripPlayerPayoutStatusRepository.class);
+        private final EntityManager entityManager = mock(EntityManager.class);
+        private final Player[] players = new Player[4];
+        private final TripPrizeRecalculationService service = new TripPrizeRecalculationService(
+                trips, scheduleRepository, winnings, games, teamPlayers, cards, standings, prizes,
+                payoutStatuses, entityManager, new TripEditingGuardService(trips));
+
+        private Fixture() {
+            when(trip.getId()).thenReturn(TRIP_ID);
+            when(trips.findById(TRIP_ID)).thenReturn(Optional.of(trip));
+            when(payoutStatuses.findByTrip_Id(TRIP_ID)).thenReturn(List.of());
+            for (int i = 0; i < players.length; i++) {
+                long id = i + 1L;
+                Player player = mock(Player.class);
+                when(player.getId()).thenReturn(id);
+                when(player.getDisplayName()).thenReturn("Player " + id);
+                when(entityManager.getReference(Player.class, id)).thenReturn(player);
+                players[i] = player;
+            }
+        }
+
+        private void schedules(PrizeSchedule... schedules) {
+            when(scheduleRepository.findByTrip_IdOrderByIdAsc(TRIP_ID))
+                    .thenAnswer(invocation -> new ArrayList<>(Arrays.asList(schedules)));
+            Set<String> keys = Arrays.stream(schedules).map(PrizeSchedule::getGameKey).collect(Collectors.toSet());
+            when(prizes.getActivePrizeScheduleKeys(TRIP_ID)).thenReturn(keys);
+        }
+
+        private void standings(String competition, boolean finalLeaderboard, TournamentStandingRowResponse... rows) {
+            TournamentStandingsResponse response = new TournamentStandingsResponse();
+            response.setLeaderboardFinal(finalLeaderboard);
+            response.setRows(List.of(rows));
+            when(standings.getTournamentStandings(TRIP_ID, competition)).thenReturn(response);
+        }
+    }
+}
