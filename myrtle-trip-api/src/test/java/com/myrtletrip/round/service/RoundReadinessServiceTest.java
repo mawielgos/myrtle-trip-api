@@ -13,8 +13,10 @@ import com.myrtletrip.round.model.RoundFormat;
 import com.myrtletrip.round.repository.RoundGroupRepository;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
+import com.myrtletrip.scoreentry.entity.HoleScore;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
+import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
 import com.myrtletrip.scoreentry.repository.TeamHoleScoreRepository;
 import com.myrtletrip.trip.entity.Trip;
@@ -24,6 +26,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -53,6 +56,7 @@ class RoundReadinessServiceTest {
                 fixture.roundGroupRepository,
                 fixture.roundTeamRepository,
                 fixture.teamHoleScoreRepository,
+                fixture.holeScoreRepository,
                 fixture.roundTeeResolver,
                 fixture.roundEventCapabilityService,
                 fixture.roundTeamExceptionService
@@ -158,6 +162,7 @@ class RoundReadinessServiceTest {
         when(fixture.roundEventCapabilityService.hasConfiguredEvents(round)).thenReturn(true);
         when(fixture.roundEventCapabilityService.requiresNetScores(round)).thenReturn(false);
         when(fixture.scorecardRepository.findByRound_Id(20L)).thenReturn(List.of(scorecard));
+        when(fixture.holeScoreRepository.findByScorecard_Round_Id(20L)).thenReturn(scoredHoles(scorecard, 18));
         RoundTee resolvedTee = mockRoundTee(401L);
         when(fixture.roundTeeResolver.resolve(scorecard)).thenReturn(resolvedTee);
         when(fixture.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(20L)).thenReturn(List.of());
@@ -180,6 +185,41 @@ class RoundReadinessServiceTest {
     }
 
     @Test
+    void getReadiness_shouldBlockFinalizationOfPartialScorecardWithCalculatedTotals() {
+        Fixture fixture = new Fixture();
+        Round round = fixture.configuredStrokePlayRound(25L, 6);
+        RoundEventCapabilityService.RoundEventCapabilities capabilities = individualGrossCapabilities();
+        Scorecard scorecard = activeCompleteScorecard(505L, 40, 39, 40);
+        RoundGroup group = groupWithPlayers(505L);
+
+        when(fixture.roundRepository.findById(25L)).thenReturn(Optional.of(round));
+        when(fixture.roundEventCapabilityService.getCapabilities(round)).thenReturn(capabilities);
+        when(fixture.roundEventCapabilityService.hasConfiguredEvents(round)).thenReturn(true);
+        when(fixture.roundEventCapabilityService.requiresNetScores(round)).thenReturn(false);
+        when(fixture.scorecardRepository.findByRound_Id(25L)).thenReturn(List.of(scorecard));
+        when(fixture.holeScoreRepository.findByScorecard_Round_Id(25L)).thenReturn(scoredHoles(scorecard, 9));
+        RoundTee resolvedTee = mockRoundTee(401L);
+        when(fixture.roundTeeResolver.resolve(scorecard)).thenReturn(resolvedTee);
+        when(fixture.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(25L)).thenReturn(List.of());
+        when(fixture.roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(25L)).thenReturn(List.of(group));
+
+        RoundReadinessResponse response = fixture.service.getReadiness(25L);
+
+        assertTrue(response.isRoundConfigured());
+        assertTrue(response.isScorecardsReady());
+        assertTrue(response.isTeesReady());
+        assertTrue(response.isHandicapsReady());
+        assertTrue(response.isGroupsReady());
+        assertTrue(response.isTeamsReady());
+        assertTrue(response.isReadyForScoring());
+        assertFalse(response.isScoreEntryComplete());
+        assertFalse(response.isReadyForFinalization());
+        assertEquals(1, response.getMissingScoreCount());
+        assertTrue(response.getBlockingIssues().isEmpty());
+        assertTrue(response.getWarnings().contains("Round has 1 missing score entry. Enter scores before finalizing the round."));
+    }
+
+    @Test
     void getReadiness_shouldBlockScoringWhenActiveScorecardHasNoEffectiveTee() {
         Fixture fixture = new Fixture();
         Round round = fixture.configuredStrokePlayRound(21L, 7);
@@ -192,6 +232,7 @@ class RoundReadinessServiceTest {
         when(fixture.roundEventCapabilityService.hasConfiguredEvents(round)).thenReturn(true);
         when(fixture.roundEventCapabilityService.requiresNetScores(round)).thenReturn(false);
         when(fixture.scorecardRepository.findByRound_Id(21L)).thenReturn(List.of(scorecard));
+        when(fixture.holeScoreRepository.findByScorecard_Round_Id(21L)).thenReturn(scoredHoles(scorecard, 18));
         when(fixture.roundTeeResolver.resolve(scorecard)).thenReturn(null);
         when(fixture.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(21L)).thenReturn(List.of());
         when(fixture.roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(21L)).thenReturn(List.of(group));
@@ -221,6 +262,7 @@ class RoundReadinessServiceTest {
         when(fixture.roundEventCapabilityService.hasConfiguredEvents(round)).thenReturn(true);
         when(fixture.roundEventCapabilityService.requiresNetScores(round)).thenReturn(true);
         when(fixture.scorecardRepository.findByRound_Id(22L)).thenReturn(List.of(scorecard));
+        when(fixture.holeScoreRepository.findByScorecard_Round_Id(22L)).thenReturn(scoredHoles(scorecard, 18));
         RoundTee resolvedTee = mockRoundTee(402L);
         when(fixture.roundTeeResolver.resolve(scorecard)).thenReturn(resolvedTee);
         when(fixture.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(22L)).thenReturn(List.of());
@@ -294,6 +336,7 @@ class RoundReadinessServiceTest {
         when(fixture.roundEventCapabilityService.hasConfiguredEvents(round)).thenReturn(true);
         when(fixture.roundEventCapabilityService.requiresNetScores(round)).thenReturn(false);
         when(fixture.scorecardRepository.findByRound_Id(24L)).thenReturn(List.of(scorecard));
+        when(fixture.holeScoreRepository.findByScorecard_Round_Id(24L)).thenReturn(scoredHoles(scorecard, 18));
         RoundTee resolvedTee = mockRoundTee(403L);
         when(fixture.roundTeeResolver.resolve(scorecard)).thenReturn(resolvedTee);
         when(fixture.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(24L)).thenReturn(List.of());
@@ -316,10 +359,22 @@ class RoundReadinessServiceTest {
         when(player.getId()).thenReturn(playerId);
         when(scorecard.getParticipationStatus()).thenReturn(ScorecardParticipationStatus.ACTIVE);
         when(scorecard.getPlayer()).thenReturn(player);
+        when(scorecard.getId()).thenReturn(playerId);
         when(scorecard.getGrossScore()).thenReturn(gross);
         when(scorecard.getAdjustedGrossScore()).thenReturn(adjustedGross);
         when(scorecard.getNetScore()).thenReturn(net);
         return scorecard;
+    }
+
+    private static List<HoleScore> scoredHoles(Scorecard scorecard, int completedHoleCount) {
+        // Scorecards may have placeholder rows for all 18 holes, even before scoring.
+        return IntStream.rangeClosed(1, 18).mapToObj(number -> {
+            HoleScore hole = new HoleScore();
+            hole.setScorecard(scorecard);
+            hole.setHoleNumber(number);
+            hole.setStrokes(number <= completedHoleCount ? 4 : null);
+            return hole;
+        }).toList();
     }
 
     private static Scorecard activeTeamScorecard(Long playerId, RoundTeam team) {
@@ -365,12 +420,14 @@ class RoundReadinessServiceTest {
         private final ScorecardRepository scorecardRepository = mock(ScorecardRepository.class);
         private final RoundGroupRepository roundGroupRepository = mock(RoundGroupRepository.class);
         private final RoundTeamRepository roundTeamRepository = mock(RoundTeamRepository.class);
+        private final HoleScoreRepository holeScoreRepository = mock(HoleScoreRepository.class);
         private final TeamHoleScoreRepository teamHoleScoreRepository = mock(TeamHoleScoreRepository.class);
         private final RoundTeeResolver roundTeeResolver = mock(RoundTeeResolver.class);
         private final RoundEventCapabilityService roundEventCapabilityService = mock(RoundEventCapabilityService.class);
         private final RoundTeamExceptionService roundTeamExceptionService = mock(RoundTeamExceptionService.class);
         private final RoundScoreReadinessService roundScoreReadinessService = new RoundScoreReadinessService(
                 teamHoleScoreRepository,
+                holeScoreRepository,
                 roundTeeResolver,
                 roundEventCapabilityService
         );

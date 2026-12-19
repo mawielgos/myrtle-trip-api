@@ -37,6 +37,7 @@ public class RoundCompletionService {
     private final EntityManager entityManager;
     private final TripEditingGuardService tripEditingGuardService;
     private final RoundEventCapabilityService roundEventCapabilityService;
+    private final RoundScoreReadinessService roundScoreReadinessService;
 
     public RoundCompletionService(RoundRepository roundRepository,
             RoundTeamRepository roundTeamRepository,
@@ -49,7 +50,8 @@ public class RoundCompletionService {
             TripPrizeRecalculationService tripPrizeRecalculationService,
             EntityManager entityManager,
             TripEditingGuardService tripEditingGuardService,
-            RoundEventCapabilityService roundEventCapabilityService) {
+            RoundEventCapabilityService roundEventCapabilityService,
+            RoundScoreReadinessService roundScoreReadinessService) {
 		this.roundRepository = roundRepository;
 		this.roundTeamRepository = roundTeamRepository;
 		this.scorecardRepository = scorecardRepository;
@@ -62,6 +64,7 @@ public class RoundCompletionService {
         this.entityManager = entityManager;
         this.tripEditingGuardService = tripEditingGuardService;
         this.roundEventCapabilityService = roundEventCapabilityService;
+        this.roundScoreReadinessService = roundScoreReadinessService;
 	}
     @Transactional
     public void finalizeRound(Long roundId) {
@@ -93,16 +96,24 @@ public class RoundCompletionService {
             throw new IllegalStateException("Round has no scorecards");
         }
 
+        // A partial scorecard can already have gross, adjusted gross, and net
+        // totals. Apply the same required-hole check used by round readiness,
+        // including the completed prefix of a mid-round withdrawal.
+        List<Scorecard> incompleteScorecards =
+                roundScoreReadinessService.findIncompletePlayerScorecards(roundId, scorecards);
+        if (!incompleteScorecards.isEmpty()) {
+            Scorecard incomplete = incompleteScorecards.get(0);
+            String playerId = incomplete == null || incomplete.getPlayer() == null
+                    ? "unknown" : String.valueOf(incomplete.getPlayer().getId());
+            throw new IllegalStateException(
+                    "Round cannot be finalized until all scorecards are complete. "
+                            + "Incomplete scorecard for playerId=" + playerId
+            );
+        }
+
         for (Scorecard sc : scorecards) {
             if (!isActiveParticipant(sc)) {
                 continue;
-            }
-
-            if (sc.getGrossScore() == null || sc.getAdjustedGrossScore() == null || sc.getNetScore() == null) {
-                throw new IllegalStateException(
-                        "Round cannot be finalized until all scorecards are complete. "
-                                + "Incomplete scorecard for playerId=" + sc.getPlayer().getId()
-                );
             }
 
             if (sc.getRoundTee() == null) {
