@@ -115,7 +115,7 @@ class RoundCorrectionServiceTest {
         assertEquals(ScorecardParticipationStatus.WITHDRAWN, scorecard.getParticipationStatus());
         assertEquals(7, scorecard.getWithdrawalHoleNumber());
         verify(scorecardRepository).save(scorecard);
-        verify(roundRecalculationOrchestrationService).handlePostRoundChange(9L);
+        verify(roundRecalculationOrchestrationService).handlePostCorrection(9L);
         verify(roundCorrectionLogService).logCorrectionSafely(
                 eq(round), eq(scorecard.getPlayer()), eq(RoundCorrectionType.PARTICIPATION_CHANGE), any(), any());
     }
@@ -146,7 +146,7 @@ class RoundCorrectionServiceTest {
         service.applyCorrection(12L, request);
 
         verify(scorecardHandicapService).applyTeeCorrections(12L, changes);
-        verify(roundRecalculationOrchestrationService).handlePostRoundChange(12L);
+        verify(roundRecalculationOrchestrationService).handlePostCorrection(12L);
         verify(roundCorrectionLogService).logCorrectionSafely(
                 eq(round), eq(scorecard.getPlayer()), eq(RoundCorrectionType.TEE_CHANGE), any(), any());
     }
@@ -182,7 +182,7 @@ class RoundCorrectionServiceTest {
         assertEquals(1, bulkRequest.getScorecards().size());
         assertEquals(501L, bulkRequest.getScorecards().get(0).getPlayerId());
         assertEquals(Arrays.asList(4, 5, 4), bulkRequest.getScorecards().get(0).getHoles());
-        verify(roundRecalculationOrchestrationService, never()).handlePostRoundChange(15L);
+        verify(roundRecalculationOrchestrationService, never()).handlePostCorrection(15L);
         verify(roundCorrectionLogService).logCorrectionSafely(
                 eq(round), eq(scorecard.getPlayer()), eq(RoundCorrectionType.SCORE_CHANGE), any(), any());
     }
@@ -211,7 +211,7 @@ class RoundCorrectionServiceTest {
         verify(scorecardHandicapService).refreshRoundHandicapsForCorrection(18L);
         verify(refreshedRound).setFinalized(true);
         verify(roundRepository).save(refreshedRound);
-        verify(roundRecalculationOrchestrationService, times(2)).handlePostRoundChange(18L);
+        verify(roundRecalculationOrchestrationService, times(2)).handlePostCorrection(18L);
         verify(roundCorrectionLogService).logCorrectionSafely(
                 eq(originalRound), eq(scorecard.getPlayer()), eq(RoundCorrectionType.HANDICAP_REFRESH), any(), any());
     }

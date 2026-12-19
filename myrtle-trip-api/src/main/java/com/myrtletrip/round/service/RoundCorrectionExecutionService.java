@@ -102,7 +102,7 @@ public class RoundCorrectionExecutionService {
             roundCorrectionAuditService.logScoreChanges(round, scoreSnapshots);
         } else if (changedWithoutBulkScoreSave) {
             // Tee/handicap-only corrections still affect net scores, game results, history, standings, and payouts.
-            roundRecalculationOrchestrationService.handlePostRoundChange(roundId);
+            roundRecalculationOrchestrationService.handlePostCorrection(roundId);
         }
 
         // Keep the finalized flag stable for post-finalization corrections.
@@ -112,7 +112,7 @@ public class RoundCorrectionExecutionService {
         if (Boolean.TRUE.equals(wasFinalized) && !Boolean.TRUE.equals(refreshedRound.getFinalized())) {
             refreshedRound.setFinalized(true);
             roundRepository.save(refreshedRound);
-            roundRecalculationOrchestrationService.handlePostRoundChange(roundId);
+            roundRecalculationOrchestrationService.handlePostCorrection(roundId);
         }
 
         return new RoundCorrectionResponse(

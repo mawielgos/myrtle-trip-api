@@ -26,6 +26,7 @@ public class RoundRecalculationOrchestrationService {
     private final TripPrizeRecalculationService tripPrizeRecalculationService;
     private final EntityManager entityManager;
     private final RoundEventCapabilityService roundEventCapabilityService;
+    private final RoundScoreReadinessService roundScoreReadinessService;
 
     public RoundRecalculationOrchestrationService(RoundRepository roundRepository,
                                                   ScorecardRepository scorecardRepository,
@@ -35,7 +36,8 @@ public class RoundRecalculationOrchestrationService {
                                                   ScorecardHandicapService scorecardHandicapService,
                                                   TripPrizeRecalculationService tripPrizeRecalculationService,
                                                   EntityManager entityManager,
-                                                  RoundEventCapabilityService roundEventCapabilityService) {
+                                                  RoundEventCapabilityService roundEventCapabilityService,
+                                                  RoundScoreReadinessService roundScoreReadinessService) {
         this.roundRepository = roundRepository;
         this.scorecardRepository = scorecardRepository;
         this.scoringService = scoringService;
@@ -45,6 +47,7 @@ public class RoundRecalculationOrchestrationService {
         this.tripPrizeRecalculationService = tripPrizeRecalculationService;
         this.entityManager = entityManager;
         this.roundEventCapabilityService = roundEventCapabilityService;
+        this.roundScoreReadinessService = roundScoreReadinessService;
     }
 
     @Transactional
@@ -57,6 +60,15 @@ public class RoundRecalculationOrchestrationService {
 
     @Transactional
     public void handlePostRoundChange(Long roundId) {
+        handlePostRoundChangeInternal(roundId, false);
+    }
+
+    @Transactional
+    public void handlePostCorrection(Long roundId) {
+        handlePostRoundChangeInternal(roundId, true);
+    }
+
+    private void handlePostRoundChangeInternal(Long roundId, boolean correction) {
         // Serialize full-round recalculation for a round. Tee changes from the score-entry
         // page can be fired close together; without a deterministic round-level lock, two
         // concurrent recalculations can update the same hole_score rows in different
@@ -64,7 +76,7 @@ public class RoundRecalculationOrchestrationService {
         Round round = roundRepository.findByIdForUpdate(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
 
-        recalculateCurrentRound(round);
+        recalculateCurrentRound(round, correction);
 
         if (Boolean.TRUE.equals(round.getFinalized())) {
             roundScoreHistorySyncService.syncFinalizedRound(roundId);
@@ -81,10 +93,32 @@ public class RoundRecalculationOrchestrationService {
         tripPrizeRecalculationService.recalculate(tripId);
     }
 
-    private void recalculateCurrentRound(Round round) {
+    private void recalculateCurrentRound(Round round, boolean correction) {
         List<Scorecard> scorecards = scorecardRepository.findByRound_IdOrderByIdAsc(round.getId());
         for (Scorecard scorecard : scorecards) {
             scoringService.recalculate(scorecard.getId());
+        }
+
+        // Check the final proposed state after applying score/participation
+        // changes and recalculating totals, but before publishing dependent
+        // results. This must run inside the caller's mutation transaction so
+        // a rejection rolls back scores, participation, history and audit.
+        if (correction && Boolean.TRUE.equals(round.getFinalized())
+                && roundEventCapabilityService.getCapabilities(round).requiresPlayerScorecards()) {
+            if (scorecards.isEmpty()) {
+                throw new IllegalStateException("Finalized round correction requires scorecards.");
+            }
+            List<Scorecard> incomplete =
+                    roundScoreReadinessService.findIncompletePlayerScorecards(round.getId(), scorecards);
+            if (!incomplete.isEmpty()) {
+                Scorecard scorecard = incomplete.get(0);
+                String playerId = scorecard == null || scorecard.getPlayer() == null
+                        ? "unknown" : String.valueOf(scorecard.getPlayer().getId());
+                throw new IllegalStateException(
+                        "Finalized round correction requires complete scorecards. "
+                                + "Incomplete scorecard for playerId=" + playerId
+                );
+            }
         }
 
         if (roundEventCapabilityService.requiresTeams(round)) {

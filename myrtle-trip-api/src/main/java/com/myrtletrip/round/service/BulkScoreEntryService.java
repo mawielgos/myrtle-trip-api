@@ -86,7 +86,11 @@ public class BulkScoreEntryService {
             scoringService.recalculate(scorecard.getId());
         }
 
-        roundRecalculationOrchestrationService.handlePostRoundChange(roundId);
+        if (correctionMode) {
+            roundRecalculationOrchestrationService.handlePostCorrection(roundId);
+        } else {
+            roundRecalculationOrchestrationService.handlePostRoundChange(roundId);
+        }
     }
 
     private void validate(PlayerBulkScoreDto dto) {
