@@ -1,5 +1,6 @@
 package com.myrtletrip.scorehistory.service;
 
+import com.myrtletrip.handicap.service.HoleHandicapAllocation;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -11,13 +12,6 @@ public class AdjustedScoreService {
     }
 
     public int strokesReceivedOnHole(int courseHandicap, int strokeIndex) {
-        if (courseHandicap <= 0) {
-            return 0;
-        }
-
-        int base = courseHandicap / 18;
-        int remainder = courseHandicap % 18;
-
-        return base + (strokeIndex <= remainder ? 1 : 0);
+        return HoleHandicapAllocation.strokesReceived(courseHandicap, strokeIndex);
     }
 }

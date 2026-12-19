@@ -1,5 +1,6 @@
 package com.myrtletrip.scoreentry.service;
 
+import com.myrtletrip.handicap.service.HoleHandicapAllocation;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.entity.RoundTeeHole;
@@ -247,14 +248,6 @@ public class ScoringCommandService {
     }
 
     private int getStrokesForHole(int handicap, int holeHandicap) {
-        if (handicap <= 0) {
-            return 0;
-        }
-
-        int base = handicap / 18;
-        int remainder = handicap % 18;
-        int extra = holeHandicap <= remainder ? 1 : 0;
-
-        return base + extra;
+        return HoleHandicapAllocation.strokesReceived(handicap, holeHandicap);
     }
 }
