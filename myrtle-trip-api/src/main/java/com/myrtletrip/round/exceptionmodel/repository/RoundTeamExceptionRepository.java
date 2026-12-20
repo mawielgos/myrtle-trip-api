@@ -20,6 +20,8 @@ public interface RoundTeamExceptionRepository extends JpaRepository<RoundTeamExc
     @Query("delete from RoundTeamException e where e.round.id in (select r.id from Round r where r.trip.id = :tripId)")
     void deleteByTripIdHard(@Param("tripId") Long tripId);
 
+    List<RoundTeamException> findByRound_Id(Long roundId);
+
     List<RoundTeamException> findByRound_IdAndActiveTrueOrderByRoundTeam_TeamNumberAscIdAsc(Long roundId);
 
     List<RoundTeamException> findByRoundTeam_IdAndActiveTrueOrderByIdAsc(Long roundTeamId);

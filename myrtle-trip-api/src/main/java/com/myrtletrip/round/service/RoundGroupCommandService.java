@@ -140,7 +140,12 @@ public class RoundGroupCommandService {
 
         applyTeeSelections(round, request, scorecardsById);
 
-        if (!roundEventCapabilityService.requiresTeams(round)) {
+        // A four-player competition uses its tee-sheet group as the team.
+        // Rebuild team membership before the response is read from the teams.
+        // Two-player teams (including 2-Man Low Net) remain separately assigned.
+        if (roundEventCapabilityService.requiresTeams(round)
+                && !roundEventCapabilityService.isTwoManLowNetRound(round)
+                && roundEventCapabilityService.expectedTeamSize(round) == 4) {
             roundTeamAutoAssignmentService.rebuildTeamsFromGroups(roundId);
         }
 

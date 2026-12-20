@@ -153,7 +153,7 @@ class RoundGroupServiceTest {
     }
 
     @Test
-    void saveRoundGroups_shouldPersistAssignmentsRefreshHandicapAndRebuildTeams() {
+    void saveRoundGroups_shouldPersistIndividualAssignmentsWithoutRebuildingTeams() {
         Round round = mockRound(50L, false);
         RoundTee defaultTee = mock(RoundTee.class);
         when(round.getDefaultRoundTee()).thenReturn(defaultTee);
@@ -195,8 +195,27 @@ class RoundGroupServiceTest {
         }));
         verify(scorecardRepository).save(scorecard);
         verify(scorecardHandicapService).refreshHandicaps(900L);
-        verify(roundTeamAutoAssignmentService).rebuildTeamsFromGroups(50L);
+        verify(roundTeamAutoAssignmentService, never()).rebuildTeamsFromGroups(50L);
         assertSame(defaultTee, scorecard.getRoundTee());
+    }
+
+    @Test
+    void saveRoundGroups_shouldSyncFourPlayerCompetitionTeamsBeforeReturning() {
+        Round round = mockRound(60L, false);
+        when(roundRepository.findById(60L)).thenReturn(Optional.of(round));
+        when(roundEventCapabilityService.isTwoManLowNetRound(round)).thenReturn(false);
+        when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
+        when(roundEventCapabilityService.expectedTeamSize(round)).thenReturn(4);
+        when(roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(60L)).thenReturn(List.of());
+        when(scorecardRepository.findByRound_Id(60L)).thenReturn(List.of());
+        RoundGroupAssignmentRequest request = new RoundGroupAssignmentRequest();
+        request.setAssignments(List.of());
+
+        service.saveRoundGroups(60L, request);
+
+        var order = inOrder(roundTeamAutoAssignmentService, roundGroupAutoAssignmentService);
+        order.verify(roundTeamAutoAssignmentService).rebuildTeamsFromGroups(60L);
+        order.verify(roundGroupAutoAssignmentService).syncGroupsFromTeamsIfNeeded(60L);
     }
 
     private Round mockRound(Long id, boolean finalized) {

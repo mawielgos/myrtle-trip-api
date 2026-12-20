@@ -126,50 +126,52 @@ public class RoundGroupAutoAssignmentService {
 
     private void syncOneGroupPerTeam(Round round, Long roundId, List<RoundTeam> teams) {
         Map<Integer, GroupLogistics> existingLogisticsByGroupNumber = loadExistingLogisticsByGroupNumber(roundId);
-        clearExistingGroups(roundId);
-
+        List<RoundGroup> existingGroups = roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(roundId);
+        List<RoundGroup> desired = new ArrayList<>();
         int expectedTeamSize = resolveExpectedTeamSize(round);
-        int groupNumber = 1;
 
         for (RoundTeam team : teams) {
-            if (team == null || team.getId() == null) {
-                continue;
-            }
-
+            if (team == null || team.getId() == null || team.getTeamNumber() == null) continue;
             List<RoundTeamPlayer> teamPlayers =
                     roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(team.getId());
+            if (teamPlayers == null || teamPlayers.size() > expectedTeamSize) continue;
 
-            if (teamPlayers == null || teamPlayers.isEmpty()) {
-                continue;
-            }
-
-            // Four-player team games use the team as the physical tee-sheet group.
-            // A three-player short team is valid for tee-sheet grouping; readiness/scoring
-            // separately decide whether a ghost-player or extra-shot exception is required.
-            if (teamPlayers.size() > expectedTeamSize) {
-                continue;
-            }
-            if (expectedTeamSize == 4 && teamPlayers.size() < 3) {
-                continue;
-            }
-            if (expectedTeamSize != 4 && teamPlayers.size() != expectedTeamSize) {
-                continue;
-            }
-
+            // Preserve even empty or short draft groups. Readiness, not a GET,
+            // decides when a group's team is complete enough to score.
             RoundGroup group = new RoundGroup();
             group.setRound(round);
-            group.setGroupNumber(groupNumber);
-            applyExistingLogistics(group, existingLogisticsByGroupNumber.get(groupNumber));
-
+            group.setGroupNumber(team.getTeamNumber());
+            applyExistingLogistics(group, existingLogisticsByGroupNumber.get(team.getTeamNumber()));
             int seatOrder = 1;
             for (RoundTeamPlayer teamPlayer : teamPlayers) {
-                addGroupPlayer(group, teamPlayer, seatOrder);
+                // A team player's explicit order is also the group seat order.
+                addGroupPlayer(group, teamPlayer, teamPlayer.getPlayerOrder() == null ? seatOrder : teamPlayer.getPlayerOrder());
                 seatOrder++;
             }
-
-            roundGroupRepository.save(group);
-            groupNumber++;
+            desired.add(group);
         }
+
+        if (sameAssignments(existingGroups, desired)) return;
+        clearExistingGroups(roundId);
+        roundGroupRepository.saveAll(desired);
+        roundGroupRepository.flush();
+    }
+
+    private boolean sameAssignments(List<RoundGroup> existing, List<RoundGroup> desired) {
+        if (existing == null || existing.size() != desired.size()) return false;
+        for (int index = 0; index < desired.size(); index++) {
+            RoundGroup oldGroup = existing.get(index);
+            RoundGroup newGroup = desired.get(index);
+            if (!java.util.Objects.equals(oldGroup.getGroupNumber(), newGroup.getGroupNumber())
+                    || oldGroup.getPlayers().size() != newGroup.getPlayers().size()) return false;
+            for (int seat = 0; seat < newGroup.getPlayers().size(); seat++) {
+                RoundGroupPlayer oldPlayer = oldGroup.getPlayers().get(seat);
+                RoundGroupPlayer newPlayer = newGroup.getPlayers().get(seat);
+                if (!java.util.Objects.equals(oldPlayer.getPlayer().getId(), newPlayer.getPlayer().getId())
+                        || !java.util.Objects.equals(oldPlayer.getSeatOrder(), newPlayer.getSeatOrder())) return false;
+            }
+        }
+        return true;
     }
 
     private int resolveExpectedTeamSize(Round round) {
