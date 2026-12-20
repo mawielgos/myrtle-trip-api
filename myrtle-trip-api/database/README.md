@@ -1,8 +1,10 @@
 # Golf Event Manager database workflow
 
-The application currently relies on an already-created PostgreSQL database and
-Hibernate `ddl-auto: validate`. Flyway is installed but intentionally remains
-disabled until the current working schema has been captured and reviewed.
+Flyway is enabled by default and owns schema changes. The committed
+`V001__baseline.sql` initializes an empty PostgreSQL database; Hibernate runs
+with `ddl-auto: validate`. Existing non-empty databases without Flyway history
+are baselined at version 1 rather than having the baseline SQL reapplied. See
+[FLYWAY-BASELINE.md](FLYWAY-BASELINE.md).
 
 ## Migration policy
 
@@ -18,7 +20,7 @@ Once the baseline is established:
    applied to a shared database. Corrections are made with a new migration.
 5. Flyway `clean` remains disabled.
 
-## First baseline capture
+## Reference: schema-only capture (for review, not a new baseline)
 
 From the API project root on Windows PowerShell:
 

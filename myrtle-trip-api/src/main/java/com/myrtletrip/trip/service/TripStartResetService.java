@@ -2,8 +2,8 @@ package com.myrtletrip.trip.service;
 
 import com.myrtletrip.prize.repository.PrizeScheduleRepository;
 import com.myrtletrip.prize.repository.PrizeWinningRepository;
+import com.myrtletrip.round.exceptionmodel.repository.RoundTeamExceptionRepository;
 import com.myrtletrip.round.repository.RoundCorrectionLogRepository;
-import com.myrtletrip.round.repository.RoundGroupPlayerRepository;
 import com.myrtletrip.round.repository.RoundGroupRepository;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
@@ -25,9 +25,9 @@ public class TripStartResetService {
     private final TripRepository tripRepository;
     private final RoundRepository roundRepository;
     private final RoundGroupRepository roundGroupRepository;
-    private final RoundGroupPlayerRepository roundGroupPlayerRepository;
     private final RoundTeamRepository roundTeamRepository;
     private final RoundTeamPlayerRepository roundTeamPlayerRepository;
+    private final RoundTeamExceptionRepository roundTeamExceptionRepository;
     private final RoundCorrectionLogRepository roundCorrectionLogRepository;
     private final RoundTeeRepository roundTeeRepository;
     private final RoundTeeHoleRepository roundTeeHoleRepository;
@@ -41,9 +41,9 @@ public class TripStartResetService {
             TripRepository tripRepository,
             RoundRepository roundRepository,
             RoundGroupRepository roundGroupRepository,
-            RoundGroupPlayerRepository roundGroupPlayerRepository,
             RoundTeamRepository roundTeamRepository,
             RoundTeamPlayerRepository roundTeamPlayerRepository,
+            RoundTeamExceptionRepository roundTeamExceptionRepository,
             RoundCorrectionLogRepository roundCorrectionLogRepository,
             RoundTeeRepository roundTeeRepository,
             RoundTeeHoleRepository roundTeeHoleRepository,
@@ -56,9 +56,9 @@ public class TripStartResetService {
         this.tripRepository = tripRepository;
         this.roundRepository = roundRepository;
         this.roundGroupRepository = roundGroupRepository;
-        this.roundGroupPlayerRepository = roundGroupPlayerRepository;
         this.roundTeamRepository = roundTeamRepository;
         this.roundTeamPlayerRepository = roundTeamPlayerRepository;
+        this.roundTeamExceptionRepository = roundTeamExceptionRepository;
         this.roundCorrectionLogRepository = roundCorrectionLogRepository;
         this.roundTeeRepository = roundTeeRepository;
         this.roundTeeHoleRepository = roundTeeHoleRepository;
@@ -106,9 +106,12 @@ public class TripStartResetService {
         holeScoreRepository.deleteByScorecard_Round_Trip_Id(tripId);
         scorecardRepository.deleteByRound_Trip_Id(tripId);
 
-        roundGroupPlayerRepository.deleteByRoundGroup_Round_Trip_Id(tripId);
-        roundGroupRepository.deleteByRound_Trip_Id(tripId);
+        // Delete groups once; the grouping_player FK handles the member rows.
+        roundGroupRepository.deleteByTripIdHard(tripId);
 
+        // Exceptions reference both the owning team and (for ghost players) a
+        // source team. Remove all of this trip's exceptions before deleting teams.
+        roundTeamExceptionRepository.deleteByTripIdHard(tripId);
         roundTeamPlayerRepository.deleteByRoundTeam_Round_Trip_Id(tripId);
         roundTeamRepository.deleteByRound_Trip_Id(tripId);
 

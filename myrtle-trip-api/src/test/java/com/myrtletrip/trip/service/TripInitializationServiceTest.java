@@ -8,8 +8,8 @@ import com.myrtletrip.event.repository.RoundEventRepository;
 import com.myrtletrip.handicap.service.RoundHandicapService;
 import com.myrtletrip.prize.repository.PrizeScheduleRepository;
 import com.myrtletrip.prize.repository.PrizeWinningRepository;
+import com.myrtletrip.round.exceptionmodel.repository.RoundTeamExceptionRepository;
 import com.myrtletrip.round.repository.RoundCorrectionLogRepository;
-import com.myrtletrip.round.repository.RoundGroupPlayerRepository;
 import com.myrtletrip.round.repository.RoundGroupRepository;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
@@ -38,6 +38,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -52,9 +53,9 @@ class TripInitializationServiceTest {
     @Mock private RoundRepository roundRepository;
     @Mock private RoundEventRepository roundEventRepository;
     @Mock private RoundGroupRepository roundGroupRepository;
-    @Mock private RoundGroupPlayerRepository roundGroupPlayerRepository;
     @Mock private RoundTeamRepository roundTeamRepository;
     @Mock private RoundTeamPlayerRepository roundTeamPlayerRepository;
+    @Mock private RoundTeamExceptionRepository roundTeamExceptionRepository;
     @Mock private RoundCorrectionLogRepository roundCorrectionLogRepository;
     @Mock private RoundTeeRepository roundTeeRepository;
     @Mock private RoundTeeHoleRepository roundTeeHoleRepository;
@@ -96,9 +97,9 @@ class TripInitializationServiceTest {
                 tripRepository,
                 roundRepository,
                 roundGroupRepository,
-                roundGroupPlayerRepository,
                 roundTeamRepository,
                 roundTeamPlayerRepository,
+                roundTeamExceptionRepository,
                 roundCorrectionLogRepository,
                 roundTeeRepository,
                 roundTeeHoleRepository,
@@ -200,19 +201,69 @@ class TripInitializationServiceTest {
         verify(teamHoleScoreRepository).deleteByRoundTeam_Round_Trip_Id(46L);
         verify(holeScoreRepository).deleteByScorecard_Round_Trip_Id(46L);
         verify(scorecardRepository).deleteByRound_Trip_Id(46L);
-        verify(roundGroupPlayerRepository).deleteByRoundGroup_Round_Trip_Id(46L);
-        verify(roundGroupRepository).deleteByRound_Trip_Id(46L);
         verify(roundTeamPlayerRepository).deleteByRoundTeam_Round_Trip_Id(46L);
-        verify(roundTeamRepository).deleteByRound_Trip_Id(46L);
+        // Delete groups once, then exception records/teams, before deleting rounds.
+        var deletionOrder = inOrder(roundGroupRepository, roundTeamExceptionRepository, roundTeamRepository, roundRepository);
+        deletionOrder.verify(roundGroupRepository).deleteByTripIdHard(46L);
+        deletionOrder.verify(roundTeamExceptionRepository).deleteByTripIdHard(46L);
+        deletionOrder.verify(roundTeamRepository).deleteByRound_Trip_Id(46L);
+        deletionOrder.verify(roundRepository).deleteByTrip_Id(46L);
         verify(roundCorrectionLogRepository).deleteByRound_Trip_Id(46L);
         verify(roundRepository).clearDefaultRoundTeeByTripId(46L);
         verify(roundTeeHoleRepository).deleteByRoundTee_Round_Trip_Id(46L);
         verify(roundTeeRepository).deleteByRound_Trip_Id(46L);
-        verify(roundRepository).deleteByTrip_Id(46L);
 
         assertFalse(trip.getInitialized());
         assertEquals(TripStatus.PLANNING, trip.getStatus());
         verify(tripRepository).save(trip);
+    }
+
+    @Test
+    void resetTripStart_shouldRejectPartiallyScoredIndividualRoundWithoutDeletingAnything() {
+        Trip trip = trip(true, TripStatus.IN_PROGRESS);
+        when(tripRepository.findById(47L)).thenReturn(Optional.of(trip));
+        when(holeScoreRepository.countByScorecard_Round_Trip_IdAndStrokesIsNotNull(47L)).thenReturn(1L);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> service.resetTripStart(47L));
+
+        assertEquals("Cannot reset trip start after scoring has begun.", ex.getMessage());
+        verify(roundRepository, never()).deleteByTrip_Id(47L);
+        verify(roundTeamExceptionRepository, never()).deleteByTripIdHard(47L);
+        verify(prizeWinningRepository, never()).deleteByTrip_Id(47L);
+        assertEquals(TripStatus.IN_PROGRESS, trip.getStatus());
+    }
+
+    @Test
+    void resetTripStart_shouldRejectScoredScrambleWithoutDeletingAnything() {
+        Trip trip = trip(true, TripStatus.IN_PROGRESS);
+        when(tripRepository.findById(48L)).thenReturn(Optional.of(trip));
+        when(roundTeamRepository.countByRound_Trip_IdAndScrambleTotalScoreIsNotNull(48L)).thenReturn(1L);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> service.resetTripStart(48L));
+
+        assertEquals("Cannot reset trip start after scoring has begun.", ex.getMessage());
+        verify(roundRepository, never()).deleteByTrip_Id(48L);
+        verify(roundTeamExceptionRepository, never()).deleteByTripIdHard(48L);
+        verify(prizeWinningRepository, never()).deleteByTrip_Id(48L);
+        assertEquals(TripStatus.IN_PROGRESS, trip.getStatus());
+    }
+
+    @Test
+    void resetTripStart_shouldRejectFinalizedRoundWithoutDeletingAnything() {
+        Trip trip = trip(true, TripStatus.IN_PROGRESS);
+        when(tripRepository.findById(49L)).thenReturn(Optional.of(trip));
+        when(roundRepository.countByTrip_IdAndFinalizedTrue(49L)).thenReturn(1L);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> service.resetTripStart(49L));
+
+        assertEquals("Cannot reset trip start after any round has been finalized.", ex.getMessage());
+        verify(roundRepository, never()).deleteByTrip_Id(49L);
+        verify(roundTeamExceptionRepository, never()).deleteByTripIdHard(49L);
+        verify(prizeWinningRepository, never()).deleteByTrip_Id(49L);
+        assertEquals(TripStatus.IN_PROGRESS, trip.getStatus());
     }
 
     private Trip trip(boolean initialized, TripStatus status) {

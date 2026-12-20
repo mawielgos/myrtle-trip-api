@@ -111,6 +111,7 @@ class TripPrizeServiceTest {
         List<PrizeSchedule> schedules = new ArrayList<>();
 
         when(tripRepository.findById(tripId)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(tripId)).thenReturn(Optional.of(trip));
         when(tripTournamentRepository.findByTrip_Id(tripId)).thenReturn(Optional.empty());
         when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(tripId)).thenReturn(List.of());
         when(tripPlannedRoundRepository.findByTripOrderByRoundNumberAsc(trip)).thenReturn(List.of(plannedRound));
@@ -134,6 +135,9 @@ class TripPrizeServiceTest {
         assertEquals("PLAYER", response.getResultScope());
         assertEquals("PLAYER", response.getPayoutUnit());
         assertEquals(tripId, response.getTripId());
+        var initializationOrder = inOrder(tripRepository, prizeScheduleRepository);
+        initializationOrder.verify(tripRepository, calls(1)).findByIdForUpdate(tripId);
+        initializationOrder.verify(prizeScheduleRepository, calls(1)).findByTrip_IdOrderByIdAsc(tripId);
         verify(prizeScheduleRepository, atLeastOnce()).save(any(PrizeSchedule.class));
     }
 
@@ -144,7 +148,7 @@ class TripPrizeServiceTest {
         SaveTripPrizeSchedulesRequest request = new SaveTripPrizeSchedulesRequest();
         RuntimeException blocked = new IllegalStateException("locked");
 
-        when(tripRepository.findById(tripId)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(tripId)).thenReturn(Optional.of(trip));
         doThrow(blocked).when(tripEditingGuardService).assertStructureEditable(trip);
 
         RuntimeException thrown = assertThrows(RuntimeException.class,
@@ -170,6 +174,7 @@ class TripPrizeServiceTest {
         List<PrizeSchedule> schedules = new ArrayList<>(List.of(schedule));
 
         when(tripRepository.findById(tripId)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(tripId)).thenReturn(Optional.of(trip));
         when(tripTournamentRepository.findByTrip_Id(tripId)).thenReturn(Optional.empty());
         when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(tripId)).thenReturn(List.of());
         when(tripPlannedRoundRepository.findByTripOrderByRoundNumberAsc(trip)).thenReturn(List.of(plannedRound));
@@ -194,6 +199,10 @@ class TripPrizeServiceTest {
 
         assertEquals(1, responses.size());
         assertEquals("Gross Prize", schedule.getGameName());
+        var initializationOrder = inOrder(tripRepository, tripEditingGuardService, prizeScheduleRepository);
+        initializationOrder.verify(tripRepository, calls(1)).findByIdForUpdate(tripId);
+        initializationOrder.verify(tripEditingGuardService).assertStructureEditable(trip);
+        initializationOrder.verify(prizeScheduleRepository, calls(1)).findByTrip_IdOrderByIdAsc(tripId);
         verify(prizeSchedulePayoutRepository).deleteByPrizeSchedule_Id(77L);
 
         @SuppressWarnings("unchecked")

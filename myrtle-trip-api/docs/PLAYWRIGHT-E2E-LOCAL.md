@@ -1,4 +1,4 @@
-# Local Playwright E2E backend (Pass 166)
+# Local Playwright E2E backend
 
 The normal DEV Spring profile and database are unchanged. The E2E API is isolated on port 8081, using a separate database on the same local PostgreSQL server.
 
@@ -14,9 +14,12 @@ Do **not** copy DEV tables/data. Creating a fresh database lets Flyway execute `
 
 ## Start backend in PowerShell
 
-From `C:\Devo\GolfTripManager\myrtle-trip-api`:
+From the directory that contains `pom.xml` and `mvnw.cmd` (the inner API project directory):
 
 ```powershell
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.10'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+.\mvnw.cmd -version
 $env:MYRTLE_E2E_DB_PASSWORD = '<your local app role password>'
 $env:SPRING_PROFILES_ACTIVE = 'e2e'
 .\mvnw.cmd spring-boot:run
@@ -28,8 +31,24 @@ If your local PostgreSQL instance is not on port 5432, adjust the profile and sa
 
 ## Safety behavior
 
-When the `e2e` profile is active, startup fails **before Flyway** if the effective datasource URL is not the exact local E2E database or if the backend port differs from 8081. A URL override to the DEV database will therefore be rejected. Do not manually point browser tests at DEV until the UI E2E configuration and environment checks are completed in the next step.
+When the `e2e` profile is active, startup fails **before Flyway** if the effective datasource URL is not the exact local E2E database or if the backend port differs from 8081. A URL override to the DEV database will therefore be rejected. Never point the database-backed browser tests at DEV or production.
 
-## Next
+## Run the browser tests
 
-After the E2E API is running and its schema validated, wire Playwright to port 8081 via Vite's proxy, add a database guard to the browser test harness, and add the first real event-creation test. The existing mocked smoke test continues to run separately.
+With the E2E backend running, verify its identity before testing:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8081/api/e2e/identity
+```
+
+The response must identify profile `e2e` and database `myrtle_trip_e2e_test`.
+In a separate PowerShell window inside the UI repository, run:
+
+```powershell
+npm run test:e2e:integration
+```
+
+The integration runner owns the UI server on port 5174 and proxies exclusively
+to port 8081. Each integration spec checks backend identity before making test
+writes. The separate mocked smoke suite is run with `npm run test:e2e`.
+See [PASS-182-RELEASE-CHECKLIST.md](PASS-182-RELEASE-CHECKLIST.md).

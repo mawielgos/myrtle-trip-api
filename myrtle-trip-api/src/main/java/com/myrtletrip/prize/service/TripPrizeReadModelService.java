@@ -74,7 +74,11 @@ public class TripPrizeReadModelService {
     }
 
     void ensureDefaultSchedules(Long tripId) {
-        Trip trip = tripRepository.findById(tripId)
+        // The GET endpoint lazily creates defaults. Concurrent page loads or
+        // prize saves must not both observe an empty schedule list and insert
+        // the same (trip_id, game_key). Lock the parent in the caller transaction
+        // before reading any schedules, even for a newly configured event.
+        Trip trip = tripRepository.findByIdForUpdate(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
 
         List<PrizeSchedule> existingSchedules = prizeScheduleRepository.findByTrip_IdOrderByIdAsc(tripId);

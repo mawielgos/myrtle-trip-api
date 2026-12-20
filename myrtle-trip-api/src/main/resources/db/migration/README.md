@@ -1,6 +1,5 @@
 # Flyway migrations
 
-This directory is intentionally empty until the existing Golf Event Manager
-PostgreSQL schema has been captured and verified.
-
-The first committed migration will be `V001__baseline.sql`.
+The committed V001__baseline.sql creates the Golf Event Manager schema on a
+fresh database. Keep it immutable. Add subsequent schema changes as new
+versioned migrations (V002, V003, etc.). See database/FLYWAY-BASELINE.md.

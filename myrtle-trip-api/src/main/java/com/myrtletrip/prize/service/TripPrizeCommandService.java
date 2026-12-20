@@ -47,7 +47,7 @@ public class TripPrizeCommandService {
 
     @Transactional
     public List<PrizeScheduleResponse> savePrizeSchedules(Long tripId, SaveTripPrizeSchedulesRequest request) {
-        Trip trip = tripRepository.findById(tripId)
+        Trip trip = tripRepository.findByIdForUpdate(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
         tripEditingGuardService.assertStructureEditable(trip);
 

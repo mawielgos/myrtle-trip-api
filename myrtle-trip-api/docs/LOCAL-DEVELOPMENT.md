@@ -39,4 +39,8 @@ or directly with:
 
 `mvnw.cmd test`
 
-The current fast unit-test suite does not require a running PostgreSQL database. Database-backed integration testing will be introduced separately so it can have an explicit, repeatable provisioning strategy rather than depending on a developer's normal `myrtle_trip` database.
+The Maven unit-test suite does not require a running PostgreSQL database.
+Database-backed Playwright integration tests run separately against the
+`myrtle_trip_e2e_test` database and port 8081. Follow
+[PLAYWRIGHT-E2E-LOCAL.md](PLAYWRIGHT-E2E-LOCAL.md) and the
+[release checklist](PASS-182-RELEASE-CHECKLIST.md).
