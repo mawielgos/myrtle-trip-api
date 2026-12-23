@@ -5,6 +5,7 @@ import com.myrtletrip.trip.entity.Trip;
 import com.myrtletrip.trip.repository.TripRepository;
 import com.myrtletrip.trip.service.TripPlannedRoundReadModelService;
 import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,19 +30,22 @@ public class ParticipantPortalService {
     private final JdbcTemplate jdbc;
     private final TripRepository trips;
     private final TripPlannedRoundReadModelService plannedRounds;
+    private final ParticipantPortalContentService contentService;
+    private final JsonMapper mapper = JsonMapper.builder().build();
 
     public ParticipantPortalService(JdbcTemplate jdbc, TripRepository trips,
-                                    TripPlannedRoundReadModelService plannedRounds) {
+                                    TripPlannedRoundReadModelService plannedRounds, ParticipantPortalContentService contentService) {
         this.jdbc = jdbc;
         this.trips = trips;
         this.plannedRounds = plannedRounds;
+        this.contentService = contentService;
     }
 
     // Only these explicitly selected fields may leave the public endpoint.
     public record PublishedRound(int roundNumber, LocalDate roundDate, String courseName,
                                  String competitionLabel) {}
     public record PublishedEvent(String eventName, LocalDate startDate, LocalDate endDate,
-                                 Instant publishedAt, List<PublishedRound> rounds) {}
+                                 Instant publishedAt, List<PublishedRound> rounds, PublishedContent content) {}
     public record Settings(String eventName, boolean enabled, boolean archived,
                            boolean hasLink, String accessToken, Instant publishedAt) {}
 
@@ -57,19 +61,20 @@ public class ParticipantPortalService {
         Trip trip = requireTrip(tripId, true);
         requireNotArchived(trip);
         String token = readLink(tripId).map(Link::token).orElseGet(ParticipantPortalService::newToken);
-        List<PublishedRound> rounds = publishedRounds(plannedRounds.getPlannedRounds(tripId));
+        var publication = contentService.build(tripId, publishedRounds(plannedRounds.getPlannedRounds(tripId)));
+        String content = mapper.writeValueAsString(publication.content());
         jdbc.update("""
                 INSERT INTO trip_participant_portal
-                    (trip_id, access_token, event_name, start_date, end_date, published_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (trip_id, access_token, event_name, start_date, end_date, published_at, published_content)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (trip_id) DO UPDATE SET
                     access_token = EXCLUDED.access_token, event_name = EXCLUDED.event_name,
                     start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date,
-                    published_at = EXCLUDED.published_at
+                    published_at = EXCLUDED.published_at, published_content = EXCLUDED.published_content
                 """, tripId, token, trip.getName(), trip.getTripStartDate(), trip.getTripEndDate(),
-                OffsetDateTime.now(ZoneOffset.UTC));
+                OffsetDateTime.now(ZoneOffset.UTC), content);
         jdbc.update("DELETE FROM trip_participant_portal_round WHERE trip_id = ?", tripId);
-        for (PublishedRound round : rounds) {
+        for (PublishedRound round : publication.schedule()) {
             jdbc.update("""
                     INSERT INTO trip_participant_portal_round
                         (trip_id, round_number, round_date, course_name, competition_label)
@@ -107,7 +112,7 @@ public class ParticipantPortalService {
         }
         // One statement gives a consistent published snapshot, including access checks.
         return jdbc.query("""
-                SELECT p.event_name, p.start_date, p.end_date, p.published_at,
+                SELECT p.event_name, p.start_date, p.end_date, p.published_at, p.published_content,
                        r.round_number, r.round_date, r.course_name, r.competition_label
                 FROM trip_participant_portal p
                 JOIN trip t ON t.id = p.trip_id AND NOT t.archived
@@ -120,6 +125,7 @@ public class ParticipantPortalService {
             LocalDate start = rs.getObject("start_date", LocalDate.class);
             LocalDate end = rs.getObject("end_date", LocalDate.class);
             Instant published = rs.getObject("published_at", OffsetDateTime.class).toInstant();
+            PublishedContent content = mapper.readValue(rs.getString("published_content"), PublishedContent.class);
             List<PublishedRound> rounds = new ArrayList<>();
             do {
                 if (rs.getObject("round_number") != null) {
@@ -128,7 +134,7 @@ public class ParticipantPortalService {
                             rs.getString("course_name"), rs.getString("competition_label")));
                 }
             } while (rs.next());
-            return Optional.of(new PublishedEvent(name, start, end, published, List.copyOf(rounds)));
+            return Optional.of(new PublishedEvent(name, start, end, published, List.copyOf(rounds), content));
         }, token);
     }
 

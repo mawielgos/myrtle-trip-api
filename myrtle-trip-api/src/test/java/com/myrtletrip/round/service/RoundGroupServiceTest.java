@@ -78,7 +78,7 @@ class RoundGroupServiceTest {
     @Test
     void getRoundGroups_shouldMapExistingFinalizedGroupsAndPlayers() {
         Round round = mockRound(10L, true);
-        when(roundRepository.findById(10L)).thenReturn(Optional.of(round));
+        when(roundRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(false);
 
         Player player = new Player();
@@ -104,7 +104,7 @@ class RoundGroupServiceTest {
     @Test
     void getRoundGroups_shouldProvisionEnoughEmptyGroupsForActivePlayers() {
         Round round = mockRound(20L, false);
-        when(roundRepository.findById(20L)).thenReturn(Optional.of(round));
+        when(roundRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(false);
         when(roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(20L))
                 .thenReturn(List.of())
@@ -124,7 +124,7 @@ class RoundGroupServiceTest {
     @Test
     void getRoundGroups_shouldNotAutoAssignOrProvisionWhenFinalized() {
         Round round = mockRound(30L, true);
-        when(roundRepository.findById(30L)).thenReturn(Optional.of(round));
+        when(roundRepository.findByIdForUpdate(30L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
         when(roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(30L)).thenReturn(List.of());
 
@@ -139,7 +139,7 @@ class RoundGroupServiceTest {
     void saveRoundGroups_shouldHonorTripEditingGuardBeforeChangingAnything() {
         Round round = mockRound(40L, false);
         Trip trip = round.getTrip();
-        when(roundRepository.findById(40L)).thenReturn(Optional.of(round));
+        when(roundRepository.findByIdForUpdate(40L)).thenReturn(Optional.of(round));
         doThrow(new IllegalStateException("locked")).when(tripEditingGuardService).assertStructureEditable(trip);
 
         IllegalStateException error = assertThrows(
@@ -157,7 +157,7 @@ class RoundGroupServiceTest {
         Round round = mockRound(50L, false);
         RoundTee defaultTee = mock(RoundTee.class);
         when(round.getDefaultRoundTee()).thenReturn(defaultTee);
-        when(roundRepository.findById(50L)).thenReturn(Optional.of(round));
+        when(roundRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.isTwoManLowNetRound(round)).thenReturn(false);
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(false);
         when(roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(50L))
@@ -202,7 +202,7 @@ class RoundGroupServiceTest {
     @Test
     void saveRoundGroups_shouldSyncFourPlayerCompetitionTeamsBeforeReturning() {
         Round round = mockRound(60L, false);
-        when(roundRepository.findById(60L)).thenReturn(Optional.of(round));
+        when(roundRepository.findByIdForUpdate(60L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.isTwoManLowNetRound(round)).thenReturn(false);
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
         when(roundEventCapabilityService.expectedTeamSize(round)).thenReturn(4);

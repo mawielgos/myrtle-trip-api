@@ -48,6 +48,8 @@ public class RoundGroupReadModelService {
     }
 
     public RoundGroupPageResponse getRoundGroups(Long roundId) {
+        // This read may provision tees or synchronize groups, so lock before
+        // reading or changing any round assignments.
         Round round = getRoundOrThrow(roundId);
 
         roundTeeProvisioningService.ensureRoundTeeOptions(round);
@@ -117,7 +119,7 @@ public class RoundGroupReadModelService {
     }
 
     private Round getRoundOrThrow(Long roundId) {
-        return roundRepository.findById(roundId)
+        return roundRepository.findByIdForUpdate(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
     }
 

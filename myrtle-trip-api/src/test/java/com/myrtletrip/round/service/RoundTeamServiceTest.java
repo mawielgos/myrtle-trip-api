@@ -148,6 +148,7 @@ class RoundTeamServiceTest {
     @Test
     void saveTeamsRejectsEmptyRequest() {
         Round round = mock(Round.class);
+        when(roundRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(round));
         when(roundRepository.findById(1L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
 
@@ -169,6 +170,7 @@ class RoundTeamServiceTest {
         when(tee.getRound()).thenReturn(round);
         Scorecard scorecard = scorecard(22L, round, player, tee);
 
+        when(roundRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(round));
         when(roundRepository.findById(1L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
         when(roundEventCapabilityService.expectedTeamSize(round)).thenReturn(2);
@@ -208,6 +210,7 @@ class RoundTeamServiceTest {
         existing.setExceptionType(RoundTeamExceptionType.EXTRA_SHOT_ROTATION);
         existing.setNotes("keep me");
 
+        when(roundRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(round));
         when(roundRepository.findById(1L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
         when(roundEventCapabilityService.expectedTeamSize(round)).thenReturn(2);

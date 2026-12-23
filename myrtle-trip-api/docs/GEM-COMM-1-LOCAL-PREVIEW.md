@@ -1,5 +1,7 @@
 # GEM COMM-1 — Participant portal shared-link preview
 
+For the expanded COMM-2 workflow, see [GEM-COMM-2-LOCAL-PREVIEW.md](GEM-COMM-2-LOCAL-PREVIEW.md). This document describes the original COMM-1 release.
+
 ## Local workflow
 1. Restart the API so Flyway applies V002. Back up the local database before schema updates as usual; leave V001 unchanged.
 2. Open an event and choose Communications. A new event does not have an accessible portal.

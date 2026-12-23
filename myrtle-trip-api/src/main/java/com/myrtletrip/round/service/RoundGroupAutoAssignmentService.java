@@ -5,7 +5,6 @@ import com.myrtletrip.round.entity.RoundGroup;
 import com.myrtletrip.round.entity.RoundGroupPlayer;
 import com.myrtletrip.round.entity.RoundTeam;
 import com.myrtletrip.round.entity.RoundTeamPlayer;
-import com.myrtletrip.round.repository.RoundGroupPlayerRepository;
 import com.myrtletrip.round.repository.RoundGroupRepository;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
@@ -26,7 +25,6 @@ public class RoundGroupAutoAssignmentService {
     private final RoundTeamRepository roundTeamRepository;
     private final RoundTeamPlayerRepository roundTeamPlayerRepository;
     private final RoundGroupRepository roundGroupRepository;
-    private final RoundGroupPlayerRepository roundGroupPlayerRepository;
     private final RoundEventCapabilityService roundEventCapabilityService;
 
     public RoundGroupAutoAssignmentService(
@@ -34,20 +32,19 @@ public class RoundGroupAutoAssignmentService {
             RoundTeamRepository roundTeamRepository,
             RoundTeamPlayerRepository roundTeamPlayerRepository,
             RoundGroupRepository roundGroupRepository,
-            RoundGroupPlayerRepository roundGroupPlayerRepository,
             RoundEventCapabilityService roundEventCapabilityService
     ) {
         this.roundRepository = roundRepository;
         this.roundTeamRepository = roundTeamRepository;
         this.roundTeamPlayerRepository = roundTeamPlayerRepository;
         this.roundGroupRepository = roundGroupRepository;
-        this.roundGroupPlayerRepository = roundGroupPlayerRepository;
         this.roundEventCapabilityService = roundEventCapabilityService;
     }
 
     @Transactional
     public void syncGroupsFromTeamsIfNeeded(Long roundId) {
-        Round round = roundRepository.findById(roundId)
+        // Serialize with group reads, group saves and team saves before loading assignments.
+        Round round = roundRepository.findByIdForUpdate(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
 
         RoundEventCapabilityService.RoundEventCapabilities capabilities = roundEventCapabilityService.getCapabilities(round);
@@ -61,7 +58,7 @@ public class RoundGroupAutoAssignmentService {
 
         List<RoundTeam> teams = roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(roundId);
         if (teams == null || teams.isEmpty()) {
-            clearExistingGroups(roundId);
+            replaceGroupsIfChanged(roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(roundId), List.of());
             return;
         }
 
@@ -76,57 +73,42 @@ public class RoundGroupAutoAssignmentService {
     }
 
     private void syncTwoManGroups(Round round, Long roundId, List<RoundTeam> teams) {
-        Map<Integer, GroupLogistics> existingLogisticsByGroupNumber = loadExistingLogisticsByGroupNumber(roundId);
-        List<RoundTeam> completeTeams = new ArrayList<>();
+        List<RoundGroup> existing = roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(roundId);
+        Map<Integer, GroupLogistics> logistics = loadExistingLogisticsByGroupNumber(existing);
+        List<List<RoundTeamPlayer>> completeTeams = new ArrayList<>();
 
         for (RoundTeam team : teams) {
-            if (team == null || team.getId() == null) {
-                continue;
-            }
-
-            List<RoundTeamPlayer> teamPlayers =
+            if (team == null || team.getId() == null) continue;
+            List<RoundTeamPlayer> members =
                     roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(team.getId());
-
-            if (teamPlayers != null && teamPlayers.size() == 2) {
-                completeTeams.add(team);
-            }
+            if (members != null && members.size() == 2) completeTeams.add(members);
         }
 
-        clearExistingGroups(roundId);
-
+        List<RoundGroup> desired = new ArrayList<>();
         int groupNumber = 1;
-
         for (int i = 0; i + 1 < completeTeams.size(); i += 2) {
-            RoundTeam firstTeam = completeTeams.get(i);
-            RoundTeam secondTeam = completeTeams.get(i + 1);
-
-            List<RoundTeamPlayer> firstTeamPlayers =
-                    roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(firstTeam.getId());
-            List<RoundTeamPlayer> secondTeamPlayers =
-                    roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(secondTeam.getId());
-
-            if (firstTeamPlayers.size() != 2 || secondTeamPlayers.size() != 2) {
-                continue;
-            }
-
             RoundGroup group = new RoundGroup();
             group.setRound(round);
             group.setGroupNumber(groupNumber);
-            applyExistingLogistics(group, existingLogisticsByGroupNumber.get(groupNumber));
-
-            addGroupPlayer(group, firstTeamPlayers.get(0), 1);
-            addGroupPlayer(group, firstTeamPlayers.get(1), 2);
-            addGroupPlayer(group, secondTeamPlayers.get(0), 3);
-            addGroupPlayer(group, secondTeamPlayers.get(1), 4);
-
-            roundGroupRepository.save(group);
+            applyExistingLogistics(group, logistics.get(groupNumber));
+            List<RoundTeamPlayer> first = completeTeams.get(i);
+            List<RoundTeamPlayer> second = completeTeams.get(i + 1);
+            addGroupPlayer(group, first.get(0), 1);
+            addGroupPlayer(group, first.get(1), 2);
+            addGroupPlayer(group, second.get(0), 3);
+            addGroupPlayer(group, second.get(1), 4);
+            desired.add(group);
             groupNumber++;
         }
+
+        // The tee sheet is derived from adjacent complete teams, but reading it
+        // must not recreate rows that already represent exactly those teams.
+        replaceGroupsIfChanged(existing, desired);
     }
 
     private void syncOneGroupPerTeam(Round round, Long roundId, List<RoundTeam> teams) {
-        Map<Integer, GroupLogistics> existingLogisticsByGroupNumber = loadExistingLogisticsByGroupNumber(roundId);
         List<RoundGroup> existingGroups = roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(roundId);
+        Map<Integer, GroupLogistics> existingLogisticsByGroupNumber = loadExistingLogisticsByGroupNumber(existingGroups);
         List<RoundGroup> desired = new ArrayList<>();
         int expectedTeamSize = resolveExpectedTeamSize(round);
 
@@ -151,10 +133,7 @@ public class RoundGroupAutoAssignmentService {
             desired.add(group);
         }
 
-        if (sameAssignments(existingGroups, desired)) return;
-        clearExistingGroups(roundId);
-        roundGroupRepository.saveAll(desired);
-        roundGroupRepository.flush();
+        replaceGroupsIfChanged(existingGroups, desired);
     }
 
     private boolean sameAssignments(List<RoundGroup> existing, List<RoundGroup> desired) {
@@ -179,10 +158,8 @@ public class RoundGroupAutoAssignmentService {
         return size < 1 ? 4 : size;
     }
 
-    private Map<Integer, GroupLogistics> loadExistingLogisticsByGroupNumber(Long roundId) {
+    private Map<Integer, GroupLogistics> loadExistingLogisticsByGroupNumber(List<RoundGroup> existingGroups) {
         Map<Integer, GroupLogistics> result = new HashMap<>();
-
-        List<RoundGroup> existingGroups = roundGroupRepository.findByRound_IdOrderByGroupNumberAsc(roundId);
         if (existingGroups == null || existingGroups.isEmpty()) {
             return result;
         }
@@ -221,12 +198,18 @@ public class RoundGroupAutoAssignmentService {
         group.addPlayer(groupPlayer);
     }
 
-    private void clearExistingGroups(Long roundId) {
-        roundGroupPlayerRepository.deleteByRoundGroup_Round_Id(roundId);
-        roundGroupPlayerRepository.flush();
-
-        roundGroupRepository.deleteByRound_Id(roundId);
-        roundGroupRepository.flush();
+    private void replaceGroupsIfChanged(List<RoundGroup> existing, List<RoundGroup> desired) {
+        if (sameAssignments(existing, desired)) return;
+        // RoundGroup owns its players (cascade + orphan removal). Delete through
+        // the parent once; explicitly deleting children first is unnecessary.
+        if (existing != null && !existing.isEmpty()) {
+            roundGroupRepository.deleteAll(existing);
+            roundGroupRepository.flush();
+        }
+        if (!desired.isEmpty()) {
+            roundGroupRepository.saveAll(desired);
+            roundGroupRepository.flush();
+        }
     }
 
     private static class GroupLogistics {

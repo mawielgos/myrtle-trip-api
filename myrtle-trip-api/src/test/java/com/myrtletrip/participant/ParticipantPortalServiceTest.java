@@ -17,7 +17,7 @@ class ParticipantPortalServiceTest {
     void invalidTokensNeverQueryTheDatabase() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         var service = new ParticipantPortalService(jdbc, mock(TripRepository.class),
-                mock(TripPlannedRoundReadModelService.class));
+                mock(TripPlannedRoundReadModelService.class), mock(ParticipantPortalContentService.class));
         assertTrue(service.getPublishedEvent(null).isEmpty());
         assertTrue(service.getPublishedEvent("bad-token").isEmpty());
         assertTrue(service.getPublishedEvent("!".repeat(43)).isEmpty());

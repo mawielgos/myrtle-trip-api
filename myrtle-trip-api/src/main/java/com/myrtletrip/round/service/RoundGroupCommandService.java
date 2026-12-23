@@ -68,6 +68,7 @@ public class RoundGroupCommandService {
     }
 
     public void saveRoundGroups(Long roundId, RoundGroupAssignmentRequest request) {
+        // Use the same round lock as the group read/sync and team-save paths.
         Round round = getRoundOrThrow(roundId);
         tripEditingGuardService.assertStructureEditable(round.getTrip());
         roundTeeProvisioningService.ensureRoundTeeOptions(round);
@@ -423,7 +424,7 @@ public class RoundGroupCommandService {
     }
 
     private Round getRoundOrThrow(Long roundId) {
-        return roundRepository.findById(roundId)
+        return roundRepository.findByIdForUpdate(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
     }
 

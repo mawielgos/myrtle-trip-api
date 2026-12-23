@@ -73,7 +73,8 @@ public class RoundTeamCommandService {
 
     @Transactional
     public void saveTeams(Long roundId, SaveRoundTeamsRequest request) {
-        Round round = roundRepository.findById(roundId)
+        // Hold the round lock from the start of team assignment through group synchronization.
+        Round round = roundRepository.findByIdForUpdate(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found"));
 
         roundCapabilityService.assertCanAssignTeams(round);
