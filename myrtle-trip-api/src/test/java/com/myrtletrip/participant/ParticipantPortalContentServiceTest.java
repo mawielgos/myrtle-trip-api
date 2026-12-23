@@ -15,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalTime;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -150,6 +151,9 @@ class ParticipantPortalContentServiceTest {
         assertFalse(json.contains("roundId"));
         assertFalse(json.contains("tripId"));
         assertEquals(content, mapper.readValue(json, PublishedContent.class));
+        var dated = List.of(new DatedStandings(LocalDate.of(2027, 4, 22), List.of(current)),
+                new DatedStandings(LocalDate.of(2027, 4, 23), List.of(finished)));
+        assertEquals(dated, List.of(mapper.readValue(mapper.writeValueAsString(dated), DatedStandings[].class)));
     }
 
     private static TeamGameResult team(long id, String name, int place, int gross, int net) {

@@ -26,6 +26,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -192,6 +193,70 @@ class TournamentStandingsServiceTest {
         for (TournamentStandingRowResponse row : response.getRows()) {
             assertEquals(new BigDecimal("80.00"), row.getMoney());
         }
+    }
+
+    @Test
+    void asOfDateUsesEligibleFinalizedRoundsAndCanonicalRankingsBeforeFinalPayouts() {
+        LocalDate day = LocalDate.of(2027, 4, 22);
+        Trip trip = trip(1L, "Myrtle 2027");
+        Player alice = player(10L, "Alice");
+        Player bob = player(20L, "Bob");
+        Round one = round(101L, trip, 1, true, 72);
+        Round two = round(102L, trip, 2, true, 70);
+        Round three = round(103L, trip, 3, true, 72);
+        Round scramble = round(104L, trip, 4, true, 72);
+        Round notIncluded = round(105L, trip, 5, true, 72);
+        Round unfinalized = round(106L, trip, 6, false, 72);
+        when(one.getRoundDate()).thenReturn(day);
+        when(two.getRoundDate()).thenReturn(day);
+        when(three.getRoundDate()).thenReturn(day.plusDays(1));
+        when(roundEventCapabilityService.isScrambleRound(any(Round.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0) == scramble);
+        stubBaseTrip(trip, List.of(tripPlayer(trip, alice, 1), tripPlayer(trip, bob, 2)),
+                List.of(plannedRound(trip, 1), plannedRound(trip, 2), plannedRound(trip, 3)));
+        when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(1L))
+                .thenReturn(List.of(one, two, three, scramble, notIncluded, unfinalized));
+        when(scorecardRepository.findByRound_Id(101L)).thenReturn(List.of(
+                scorecard(one, alice, 75, 69), scorecard(one, bob, 78, 70)));
+        when(scorecardRepository.findByRound_Id(102L)).thenReturn(List.of(
+                scorecard(two, alice, 77, 71), scorecard(two, bob, 76, 70)));
+        when(scorecardRepository.findByRound_Id(103L)).thenReturn(List.of(
+                scorecard(three, alice, 78, 71), scorecard(three, bob, 75, 69)));
+        PrizeSchedule schedule = new PrizeSchedule();
+        schedule.setPayouts(new ArrayList<>(List.of(payout(schedule, 1, "100.00"), payout(schedule, 2, "60.00"))));
+        when(prizeScheduleRepository.findByTrip_IdAndGameKey(1L, "TOURNAMENT_LOW_NET"))
+                .thenReturn(Optional.of(schedule));
+
+        var early = service.getTournamentStandingsThroughDate(1L, "LOW_NET", day.minusDays(1));
+        assertEquals(0, early.getCompletedRounds());
+        var partial = service.getTournamentStandingsThroughDate(1L, "LOW_NET", day);
+        assertEquals(2, partial.getCompletedRounds());
+        assertEquals(3, partial.getRequiredRounds());
+        assertEquals(142, partial.getLeaderboardParTotal());
+        assertFalse(partial.getLeaderboardFinal());
+        for (var row : partial.getRows()) {
+            assertEquals(140, row.getTotalScore());
+            assertEquals(-2, row.getTotalToPar());
+            assertEquals(1, row.getPosition());
+            assertNull(row.getMoney());
+            assertEquals(2, row.getRounds().size());
+        }
+        verify(scorecardRepository, never()).findByRound_Id(103L);
+        verifyNoInteractions(prizeScheduleRepository);
+
+        var gross = service.getTournamentStandingsThroughDate(1L, "LOW_GROSS", day);
+        assertEquals(152, gross.getRows().getFirst().getTotalScore());
+        assertEquals(1, gross.getRows().getFirst().getPosition());
+        assertEquals(154, gross.getRows().getLast().getTotalScore());
+        var finished = service.getTournamentStandingsThroughDate(1L, "LOW_NET", day.plusDays(1));
+        assertTrue(finished.getLeaderboardFinal());
+        assertEquals(3, finished.getCompletedRounds());
+        assertEquals("Bob", finished.getRows().getFirst().getPlayerName());
+        assertEquals(209, finished.getRows().getFirst().getTotalScore());
+        assertEquals(new BigDecimal("100.00"), finished.getRows().getFirst().getMoney());
+        verify(scorecardRepository, never()).findByRound_Id(104L);
+        verify(scorecardRepository, never()).findByRound_Id(105L);
+        verify(scorecardRepository, never()).findByRound_Id(106L);
     }
 
     private void stubBaseTrip(Trip trip, List<TripPlayer> tripPlayers, List<TripPlannedRound> plannedRounds) {

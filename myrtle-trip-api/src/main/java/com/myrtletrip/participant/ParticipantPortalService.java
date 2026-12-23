@@ -63,16 +63,18 @@ public class ParticipantPortalService {
         String token = readLink(tripId).map(Link::token).orElseGet(ParticipantPortalService::newToken);
         var publication = contentService.build(tripId, publishedRounds(plannedRounds.getPlannedRounds(tripId)));
         String content = mapper.writeValueAsString(publication.content());
+        String dailyStandings = mapper.writeValueAsString(publication.dailyStandings());
         jdbc.update("""
                 INSERT INTO trip_participant_portal
-                    (trip_id, access_token, event_name, start_date, end_date, published_at, published_content)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (trip_id, access_token, event_name, start_date, end_date, published_at, published_content, daily_standings)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (trip_id) DO UPDATE SET
                     access_token = EXCLUDED.access_token, event_name = EXCLUDED.event_name,
                     start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date,
-                    published_at = EXCLUDED.published_at, published_content = EXCLUDED.published_content
+                    published_at = EXCLUDED.published_at, published_content = EXCLUDED.published_content,
+                    daily_standings = EXCLUDED.daily_standings
                 """, tripId, token, trip.getName(), trip.getTripStartDate(), trip.getTripEndDate(),
-                OffsetDateTime.now(ZoneOffset.UTC), content);
+                OffsetDateTime.now(ZoneOffset.UTC), content, dailyStandings);
         jdbc.update("DELETE FROM trip_participant_portal_round WHERE trip_id = ?", tripId);
         for (PublishedRound round : publication.schedule()) {
             jdbc.update("""

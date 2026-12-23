@@ -19,6 +19,7 @@ import com.myrtletrip.trip.repository.TripPlayerRepository;
 import com.myrtletrip.trip.repository.TripRepository;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -51,12 +52,23 @@ public class TournamentStandingsCalculationService {
     }
 
     public TournamentStandingsResponse calculate(Long tripId, TournamentCompetitionType competitionType) {
+        return calculateThroughDate(tripId, competitionType, null);
+    }
+
+    /** Same ranking and completion rules, limited to finalized tournament rounds through the selected date. */
+    public TournamentStandingsResponse calculateThroughDate(Long tripId, TournamentCompetitionType competitionType,
+                                                              LocalDate throughDate) {
         Trip trip = tripRepository.findById(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
 
         List<TripPlayer> tripPlayers = tripPlayerRepository.findByTrip_IdOrderByDisplayOrderAsc(tripId);
         List<TripPlannedRound> includedPlannedRounds = tripTournamentService.getIncludedTournamentPlannedRounds(tripId);
         List<Round> eligibleRounds = loadEligibleRounds(tripId, includedPlannedRounds);
+        if (throughDate != null) {
+            eligibleRounds = eligibleRounds.stream()
+                    .filter(round -> round.getRoundDate() != null && !round.getRoundDate().isAfter(throughDate))
+                    .toList();
+        }
 
         TournamentStandingsResponse response = new TournamentStandingsResponse();
         response.setTripId(trip.getId());

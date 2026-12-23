@@ -21,7 +21,9 @@ import com.myrtletrip.standings.service.TournamentStandingsService;
 import com.myrtletrip.tournament.service.TripTournamentService;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Set;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -63,7 +65,7 @@ public class ParticipantPortalContentService {
         this.standings = standings;
     }
 
-    record Publication(List<PublishedRound> schedule, PublishedContent content) {}
+    record Publication(List<PublishedRound> schedule, PublishedContent content, List<DatedStandings> dailyStandings) {}
 
     // Called only by the transactional publisher. Never generate groups, refresh
     // handicaps, finalize rounds, or recalculate/save payouts as a side effect.
@@ -83,9 +85,22 @@ public class ParticipantPortalContentService {
                     round.getRoundDate(), round.getCourse().getName(), label));
             details.add(buildRound(round, eventWinnings));
         }
-        List<Standing> leaderboards = details.stream().anyMatch(RoundDetail::finalized)
-                ? buildStandings(tripId) : List.of();
-        return new Publication(List.copyOf(schedule.values()), new PublishedContent(details, leaderboards));
+        Set<Integer> finalizedNumbers = details.stream().filter(RoundDetail::finalized)
+                .map(RoundDetail::roundNumber).collect(Collectors.toSet());
+        List<LocalDate> finalizedDates = schedule.values().stream()
+                .filter(r -> finalizedNumbers.contains(r.roundNumber())).map(PublishedRound::roundDate)
+                .distinct().sorted().toList();
+        List<Standing> leaderboards = finalizedDates.isEmpty() ? List.of() : buildStandings(tripId, null);
+        // One snapshot per finalized calendar date, not per round: all finalized
+        // rounds on the same date contribute. Reuse the full leaderboard for the last
+        // date and an empty snapshot when the tournament has no eligible rounds.
+        List<DatedStandings> dated = new ArrayList<>();
+        for (LocalDate date : finalizedDates) {
+            List<Standing> asOf = date.equals(finalizedDates.getLast()) || leaderboards.isEmpty()
+                    ? leaderboards : buildStandings(tripId, date);
+            dated.add(new DatedStandings(date, asOf));
+        }
+        return new Publication(List.copyOf(schedule.values()), new PublishedContent(details, leaderboards), List.copyOf(dated));
     }
 
     private RoundDetail buildRound(Round round, List<PrizeWinning> eventWinnings) {
@@ -176,17 +191,18 @@ public class ParticipantPortalContentService {
                         Comparator.nullsLast(Comparator.naturalOrder()))).toList());
     }
 
-    private List<Standing> buildStandings(Long tripId) {
+    private List<Standing> buildStandings(Long tripId, LocalDate throughDate) {
         var setup = tournaments.getTournamentSetup(tripId);
         if (setup.getTournamentId() != null && !Boolean.TRUE.equals(setup.getEnabled())) return List.of();
         List<Standing> result = new ArrayList<>();
-        if (Boolean.TRUE.equals(setup.getLowNetEnabled())) addStanding(result, tripId, "LOW_NET");
-        if (Boolean.TRUE.equals(setup.getLowGrossEnabled())) addStanding(result, tripId, "LOW_GROSS");
+        if (Boolean.TRUE.equals(setup.getLowNetEnabled())) addStanding(result, tripId, "LOW_NET", throughDate);
+        if (Boolean.TRUE.equals(setup.getLowGrossEnabled())) addStanding(result, tripId, "LOW_GROSS", throughDate);
         return result;
     }
 
-    private void addStanding(List<Standing> result, Long tripId, String competition) {
-        var response = standings.getTournamentStandings(tripId, competition);
+    private void addStanding(List<Standing> result, Long tripId, String competition, LocalDate throughDate) {
+        var response = throughDate == null ? standings.getTournamentStandings(tripId, competition)
+                : standings.getTournamentStandingsThroughDate(tripId, competition, throughDate);
         if (response.getCompletedRounds() > 0) result.add(standing(response));
     }
 
