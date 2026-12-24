@@ -85,7 +85,7 @@ class RoundRecalculationOrchestrationServiceTest {
         fixture.service.handlePostRoundChange(13L);
         fixture.service.handlePostCorrection(13L);
 
-        verifyNoInteractions(fixture.history, fixture.holeScoreRepository);
+        verifyNoInteractions(fixture.history, fixture.holeScoreRepository, fixture.futureHandicaps);
         verify(fixture.prizes, times(2)).recalculate(101L);
     }
 
@@ -122,7 +122,7 @@ class RoundRecalculationOrchestrationServiceTest {
         fixture.service.handlePostCorrection(13L);
 
         InOrder order = inOrder(fixture.scoring, fixture.history, fixture.handicaps,
-                fixture.games, fixture.entityManager, fixture.prizes);
+                fixture.games, fixture.futureHandicaps, fixture.entityManager, fixture.prizes);
         order.verify(fixture.scoring).recalculate(active.getId());
         order.verify(fixture.history).syncFinalizedRound(13L);
         order.verify(fixture.handicaps).refreshRoundHandicapsForCorrection(14L);
@@ -130,11 +130,12 @@ class RoundRecalculationOrchestrationServiceTest {
         order.verify(fixture.history).syncFinalizedRound(14L);
         order.verify(fixture.handicaps).refreshRoundHandicapsForCorrection(16L);
         order.verify(fixture.history).syncFinalizedRound(16L);
+        order.verify(fixture.futureHandicaps).refreshAfter(fixture.round);
         order.verify(fixture.entityManager).flush();
         order.verify(fixture.entityManager).clear();
         order.verify(fixture.prizes).recalculate(101L);
         verifyNoMoreInteractions(fixture.scoring, fixture.history, fixture.handicaps,
-                fixture.games, fixture.entityManager, fixture.prizes);
+                fixture.games, fixture.futureHandicaps, fixture.entityManager, fixture.prizes);
     }
 
     @Test
@@ -200,11 +201,12 @@ class RoundRecalculationOrchestrationServiceTest {
         private final TripPrizeRecalculationService prizes = mock(TripPrizeRecalculationService.class);
         private final EntityManager entityManager = mock(EntityManager.class);
         private final RoundEventCapabilityService capabilities = mock(RoundEventCapabilityService.class);
+        private final FutureRoundHandicapRefreshService futureHandicaps = mock(FutureRoundHandicapRefreshService.class);
         private final RoundScoreReadinessService readiness = new RoundScoreReadinessService(
                 mock(TeamHoleScoreRepository.class), holeScoreRepository, mock(RoundTeeResolver.class), capabilities);
         private final RoundRecalculationOrchestrationService service = new RoundRecalculationOrchestrationService(
                 roundRepository, scorecardRepository, scoring, games, history, handicaps,
-                prizes, entityManager, capabilities, readiness);
+                prizes, entityManager, capabilities, readiness, futureHandicaps);
 
         private Fixture(boolean finalized) {
             Trip trip = mock(Trip.class);
@@ -228,7 +230,7 @@ class RoundRecalculationOrchestrationServiceTest {
                     () -> service.handlePostCorrection(13L));
             assertTrue(error.getMessage().contains("Finalized round correction requires complete scorecards"));
             assertTrue(error.getMessage().contains("playerId=" + card.getPlayer().getId()));
-            verifyNoInteractions(games, history, handicaps, prizes, entityManager);
+            verifyNoInteractions(games, history, handicaps, prizes, entityManager, futureHandicaps);
         }
     }
 }

@@ -27,6 +27,7 @@ public class RoundRecalculationOrchestrationService {
     private final EntityManager entityManager;
     private final RoundEventCapabilityService roundEventCapabilityService;
     private final RoundScoreReadinessService roundScoreReadinessService;
+    private final FutureRoundHandicapRefreshService futureHandicaps;
 
     public RoundRecalculationOrchestrationService(RoundRepository roundRepository,
                                                   ScorecardRepository scorecardRepository,
@@ -37,7 +38,8 @@ public class RoundRecalculationOrchestrationService {
                                                   TripPrizeRecalculationService tripPrizeRecalculationService,
                                                   EntityManager entityManager,
                                                   RoundEventCapabilityService roundEventCapabilityService,
-                                                  RoundScoreReadinessService roundScoreReadinessService) {
+                                                  RoundScoreReadinessService roundScoreReadinessService,
+                                                  FutureRoundHandicapRefreshService futureHandicaps) {
         this.roundRepository = roundRepository;
         this.scorecardRepository = scorecardRepository;
         this.scoringService = scoringService;
@@ -48,6 +50,7 @@ public class RoundRecalculationOrchestrationService {
         this.entityManager = entityManager;
         this.roundEventCapabilityService = roundEventCapabilityService;
         this.roundScoreReadinessService = roundScoreReadinessService;
+        this.futureHandicaps = futureHandicaps;
     }
 
     @Transactional
@@ -83,6 +86,11 @@ public class RoundRecalculationOrchestrationService {
         }
 
         recalculateDownstreamRounds(round);
+        // The existing authorized correction cascade remains unchanged for finalized rounds.
+        // Only after it finishes can the final corrected history feed unscored future rounds.
+        if (correction && Boolean.TRUE.equals(round.getFinalized())) {
+            futureHandicaps.refreshAfter(round);
+        }
 
         Long tripId = round.getTrip().getId();
 

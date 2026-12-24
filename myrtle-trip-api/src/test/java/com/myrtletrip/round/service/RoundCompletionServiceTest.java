@@ -80,7 +80,10 @@ class RoundCompletionServiceTest {
 
         verify(f.round).setFinalized(true);
         verify(f.roundRepository).save(f.round);
-        verify(f.history).syncFinalizedScorecard(active);
+        var order = inOrder(f.history, f.futureHandicaps, f.prizeService);
+        order.verify(f.history).syncFinalizedScorecard(active);
+        order.verify(f.futureHandicaps).refreshAfter(f.round);
+        order.verify(f.prizeService).recalculate(101L);
         verifyNoMoreInteractions(f.history);
         verify(f.tripService).refreshTripStatusFromRounds(101L);
         verify(f.entityManager).flush();
@@ -94,7 +97,7 @@ class RoundCompletionServiceTest {
         assertTrue(exception.getMessage().contains("playerId=" + incomplete.getPlayer().getId()));
         verify(f.round, never()).setFinalized(true);
         verify(f.roundRepository, never()).save(f.round);
-        verifyNoInteractions(f.history, f.tripService, f.prizeService);
+        verifyNoInteractions(f.history, f.tripService, f.prizeService, f.futureHandicaps);
     }
 
     private static Scorecard scorecard(Round round, Long id, ScorecardParticipationStatus status,
@@ -140,12 +143,13 @@ class RoundCompletionServiceTest {
         private final TripService tripService = mock(TripService.class);
         private final TripPrizeRecalculationService prizeService = mock(TripPrizeRecalculationService.class);
         private final EntityManager entityManager = mock(EntityManager.class);
+        private final FutureRoundHandicapRefreshService futureHandicaps = mock(FutureRoundHandicapRefreshService.class);
         private final RoundScoreReadinessService readinessService = new RoundScoreReadinessService(
                 teamHoleScoreRepository, holeScoreRepository, mock(RoundTeeResolver.class), capabilityService);
         private final RoundCompletionService service = new RoundCompletionService(
                 roundRepository, mock(RoundTeamRepository.class), scorecardRepository, teamHoleScoreRepository,
                 history, mock(ScorecardHandicapService.class), tripService, mock(RoundGameScoringService.class),
-                prizeService, entityManager, mock(TripEditingGuardService.class), capabilityService, readinessService);
+                prizeService, entityManager, mock(TripEditingGuardService.class), capabilityService, readinessService, futureHandicaps);
 
         private Fixture() {
             Trip trip = mock(Trip.class);
@@ -153,7 +157,7 @@ class RoundCompletionServiceTest {
             when(round.getTrip()).thenReturn(trip);
             when(trip.getId()).thenReturn(101L);
             when(round.getFinalized()).thenReturn(false);
-            when(roundRepository.findById(13L)).thenReturn(Optional.of(round));
+            when(roundRepository.findByIdForUpdate(13L)).thenReturn(Optional.of(round));
             when(capabilityService.getCapabilities(round)).thenReturn(
                     new RoundEventCapabilityService.RoundEventCapabilities(false, true, false, false, false, true, null));
         }

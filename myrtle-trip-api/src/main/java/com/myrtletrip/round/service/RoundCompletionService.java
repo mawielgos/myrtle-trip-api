@@ -38,6 +38,7 @@ public class RoundCompletionService {
     private final TripEditingGuardService tripEditingGuardService;
     private final RoundEventCapabilityService roundEventCapabilityService;
     private final RoundScoreReadinessService roundScoreReadinessService;
+    private final FutureRoundHandicapRefreshService futureHandicaps;
 
     public RoundCompletionService(RoundRepository roundRepository,
             RoundTeamRepository roundTeamRepository,
@@ -51,7 +52,8 @@ public class RoundCompletionService {
             EntityManager entityManager,
             TripEditingGuardService tripEditingGuardService,
             RoundEventCapabilityService roundEventCapabilityService,
-            RoundScoreReadinessService roundScoreReadinessService) {
+            RoundScoreReadinessService roundScoreReadinessService,
+            FutureRoundHandicapRefreshService futureHandicaps) {
 		this.roundRepository = roundRepository;
 		this.roundTeamRepository = roundTeamRepository;
 		this.scorecardRepository = scorecardRepository;
@@ -65,10 +67,11 @@ public class RoundCompletionService {
         this.tripEditingGuardService = tripEditingGuardService;
         this.roundEventCapabilityService = roundEventCapabilityService;
         this.roundScoreReadinessService = roundScoreReadinessService;
+        this.futureHandicaps = futureHandicaps;
 	}
     @Transactional
     public void finalizeRound(Long roundId) {
-        Round round = roundRepository.findById(roundId)
+        Round round = roundRepository.findByIdForUpdate(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found"));
 
         tripEditingGuardService.assertStructureEditable(round.getTrip());
@@ -140,6 +143,8 @@ public class RoundCompletionService {
             }
         }
 
+        // All newly finalized individual history must be visible before later rounds are refreshed.
+        futureHandicaps.refreshAfter(round);
         handlePostFinalizationRecalculation(round);
     }
 

@@ -20,6 +20,14 @@ public interface RoundRepository extends JpaRepository<Round, Long> {
 
     List<Round> findByTrip_IdOrderByRoundDateAsc(Long tripId);
 
+    @Query("select min(r.roundDate) from Round r where r.trip.id = :tripId and r.finalized = true")
+    LocalDate findEarliestFinalizedRoundDate(@Param("tripId") Long tripId);
+
+    // Scalar IDs avoid loading candidate entities into the persistence context before locking.
+    @Query("select r.id from Round r where r.trip.id = :tripId and r.finalized = false "
+            + "and r.roundDate > :afterDate order by r.roundDate, r.id")
+    List<Long> findOpenRoundIdsAfterDate(@Param("tripId") Long tripId, @Param("afterDate") LocalDate afterDate);
+
     Optional<Round> findByTrip_IdAndRoundDate(Long tripId, LocalDate roundDate);
 
     long countByTrip_Id(Long tripId);

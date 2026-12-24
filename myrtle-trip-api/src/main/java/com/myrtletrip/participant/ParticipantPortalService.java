@@ -1,10 +1,12 @@
 package com.myrtletrip.participant;
 
 import com.myrtletrip.trip.dto.TripPlannedRoundResponse;
+import com.myrtletrip.round.service.FutureRoundHandicapRefreshService;
 import com.myrtletrip.trip.entity.Trip;
 import com.myrtletrip.trip.repository.TripRepository;
 import com.myrtletrip.trip.service.TripPlannedRoundReadModelService;
 import org.springframework.jdbc.core.JdbcTemplate;
+import jakarta.persistence.EntityManager;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Service;
@@ -31,14 +33,19 @@ public class ParticipantPortalService {
     private final TripRepository trips;
     private final TripPlannedRoundReadModelService plannedRounds;
     private final ParticipantPortalContentService contentService;
+    private final FutureRoundHandicapRefreshService futureHandicaps;
+    private final EntityManager entityManager;
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     public ParticipantPortalService(JdbcTemplate jdbc, TripRepository trips,
-                                    TripPlannedRoundReadModelService plannedRounds, ParticipantPortalContentService contentService) {
+                                    TripPlannedRoundReadModelService plannedRounds, ParticipantPortalContentService contentService,
+                                    FutureRoundHandicapRefreshService futureHandicaps, EntityManager entityManager) {
         this.jdbc = jdbc;
         this.trips = trips;
         this.plannedRounds = plannedRounds;
         this.contentService = contentService;
+        this.futureHandicaps = futureHandicaps;
+        this.entityManager = entityManager;
     }
 
     // Only these explicitly selected fields may leave the public endpoint.
@@ -58,7 +65,13 @@ public class ParticipantPortalService {
 
     @Transactional
     public Settings publish(Long tripId) {
-        Trip trip = requireTrip(tripId, true);
+        Trip trip = requireTrip(tripId, false);
+        requireNotArchived(trip);
+        // Explicit publication is also a repair opportunity for already-created, unscored rounds.
+        // Acquire any round locks before the trip publication lock, as finalization does.
+        futureHandicaps.refreshForPublication(trip);
+        trip = requireTrip(tripId, true);
+        entityManager.refresh(trip);
         requireNotArchived(trip);
         String token = readLink(tripId).map(Link::token).orElseGet(ParticipantPortalService::newToken);
         var publication = contentService.build(tripId, publishedRounds(plannedRounds.getPlannedRounds(tripId)));
