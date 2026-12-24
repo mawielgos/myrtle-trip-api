@@ -17,6 +17,9 @@ public class TripSetupRequest {
     private Integer plannedRoundCount;
     private Boolean handicapsEnabled;
     private String handicapMethod;
+
+    private Integer dbHistoryWindowSize;
+    private Integer dbHistoryCountingScores;
     private List<Long> playerIds;
     private Map<Long, BigDecimal> frozenHandicapIndexesByPlayerId;
 
@@ -114,5 +117,20 @@ public class TripSetupRequest {
 
     public void setPlayerIds(List<Long> playerIds) {
         this.playerIds = playerIds;
+    }
+    public Integer getDbHistoryWindowSize() {
+        return dbHistoryWindowSize;
+    }
+
+    public void setDbHistoryWindowSize(Integer dbHistoryWindowSize) {
+        this.dbHistoryWindowSize = dbHistoryWindowSize;
+    }
+
+    public Integer getDbHistoryCountingScores() {
+        return dbHistoryCountingScores;
+    }
+
+    public void setDbHistoryCountingScores(Integer dbHistoryCountingScores) {
+        this.dbHistoryCountingScores = dbHistoryCountingScores;
     }
 }

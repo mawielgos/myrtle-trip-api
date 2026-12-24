@@ -22,8 +22,6 @@ public class TripReadinessService {
 
     private static final String GHIN_FROZEN = "GHIN_FROZEN";
     private static final int MIN_PLANNED_ROUND_COUNT = 1;
-    private static final TripHandicapMethod DEFAULT_HANDICAP_METHOD =
-            TripHandicapMethod.GHIN_PLUS_DB_SCORE_HISTORY;
 
     private final TripRepository tripRepository;
     private final TripPlayerRepository tripPlayerRepository;
@@ -101,11 +99,7 @@ public class TripReadinessService {
                     }
                 } else {
                     try {
-                        BigDecimal calculatedIndex = tripHandicapService.calculateTripIndex(
-                                tripPlayer.getPlayer(),
-                                trip.getTripCode(),
-                                resolveEffectiveHandicapMethod(trip)
-                        );
+                        BigDecimal calculatedIndex = tripHandicapService.calculateEventIndex(tripPlayer.getPlayer(), trip);
                         if (calculatedIndex == null) {
                             handicapIndexesReady = false;
                         }
@@ -220,10 +214,5 @@ public class TripReadinessService {
         return plannedRound.getStandardTeeId() != null;
     }
 
-    private TripHandicapMethod resolveEffectiveHandicapMethod(Trip trip) {
-        if (trip == null || trip.getHandicapMethod() == null) {
-            return DEFAULT_HANDICAP_METHOD;
-        }
-        return trip.getHandicapMethod();
-    }
+
 }

@@ -92,8 +92,7 @@ class TripReadinessServiceTest {
                 .countByHandicapGroupCodeAndSourceTypeAndManualDifferentialRequiredTrue(
                         "MYR26", "GHIN_FROZEN"))
                 .thenReturn(0L);
-        when(tripHandicapService.calculateTripIndex(
-                player, "MYR26", TripHandicapMethod.GHIN_PLUS_DB_SCORE_HISTORY))
+        when(tripHandicapService.calculateEventIndex(player, trip))
                 .thenReturn(new BigDecimal("10.2"));
 
         TripReadinessResponse response = service.getTripReadiness(10L);
@@ -177,8 +176,7 @@ class TripReadinessServiceTest {
                 .countByHandicapGroupCodeAndSourceTypeAndManualDifferentialRequiredTrue(
                         "MYR26", "GHIN_FROZEN"))
                 .thenReturn(0L);
-        when(tripHandicapService.calculateTripIndex(
-                player, "MYR26", TripHandicapMethod.GHIN_PLUS_DB_SCORE_HISTORY))
+        when(tripHandicapService.calculateEventIndex(player, trip))
                 .thenReturn(new BigDecimal("10.2"));
 
         TripReadinessResponse response = service.getTripReadiness(10L);

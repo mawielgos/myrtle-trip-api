@@ -17,14 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 @Service
 @Transactional(readOnly = true)
 public class HandicapCardReadModelService {
-
-    private static final String HANDICAP_METHOD_DB_SCORE_HISTORY = "DB_SCORE_HISTORY";
-    private static final String HANDICAP_METHOD_LEGACY_MYRTLE_BEACH = "MYRTLE_BEACH";
 
     private static final String SECTION_PENDING = "PENDING";
     private static final String SECTION_CURRENT_WINDOW = "CURRENT_WINDOW";
@@ -210,13 +206,23 @@ public class HandicapCardReadModelService {
     }
 
     private String resolveDisplayHandicapMethod(Trip trip, TripPlayer tripPlayer) {
-        if (TripHandicapMethod.FROZEN_GHIN_INDEX.equals(trip.getHandicapMethod())) {
+        if (TripHandicapMethod.FROZEN_GHIN_INDEX.equals(trip.getHandicapMethod())
+                || (tripPlayer != null && tripPlayer.getFrozenHandicapIndex() != null)) {
             return "FROZEN_GHIN_INDEX";
         }
         if (tripPlayer == null || tripPlayer.getPlayer() == null) {
             return null;
         }
-        return normalize(tripPlayer.getPlayer().getHandicapMethod());
+        if (TripHandicapMethod.GHIN_HISTORY.equals(trip.getHandicapMethod())) {
+            return "GHIN_HISTORY";
+        }
+        if (trip.getDbHistoryWindowSize() == null && trip.getDbHistoryCountingScores() == null) {
+            return "LEGACY_COMBINED_HISTORY";
+        }
+        var player = tripPlayer.getPlayer();
+        return "GHIN".equalsIgnoreCase(player.getHandicapMethod())
+                || (player.getGhinNumber() != null && !player.getGhinNumber().isBlank())
+                ? "GHIN" : "DB_SCORE_HISTORY";
     }
 
     private LocalDate effectiveAsOfDate(LocalDate asOfDate) {
@@ -231,14 +237,5 @@ public class HandicapCardReadModelService {
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
     }
 
-    private String normalize(String value) {
-        if (value == null || value.trim().isEmpty()) {
-            return null;
-        }
-        String normalized = value.trim().toUpperCase(Locale.US);
-        if (HANDICAP_METHOD_LEGACY_MYRTLE_BEACH.equals(normalized)) {
-            return HANDICAP_METHOD_DB_SCORE_HISTORY;
-        }
-        return normalized;
-    }
+
 }

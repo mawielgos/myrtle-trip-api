@@ -5,6 +5,7 @@ import com.myrtletrip.player.repository.PlayerRepository;
 import com.myrtletrip.scorehistory.entity.ScoreHistoryEntry;
 import com.myrtletrip.scorehistory.repository.ScoreHistoryEntryRepository;
 import com.myrtletrip.trip.model.TripHandicapMethod;
+import com.myrtletrip.trip.entity.Trip;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -155,6 +156,90 @@ class TripHandicapServiceTest {
                 () -> service.calculateTripIndex(999L, "T26")
         );
         assertEquals("Player not found: 999", missing.getMessage());
+    }
+
+    @Test
+    void configuredDbUsesChronologicalHistoryAndExcludesSameDayUntilTomorrow() {
+        Player player = player(106L, "DB_SCORE_HISTORY");
+        Trip trip = new Trip();
+        trip.setTripCode("T26");
+        LocalDate date = LocalDate.of(2026, 10, 3);
+        var frozen = List.of(
+                score(1L, date.minusYears(3), "DB_HISTORY_FROZEN", "1.0", null),
+                score(2L, date.minusDays(2), "DB_HISTORY_FROZEN", "12.0", null),
+                score(3L, date.minusDays(4), "DB_HISTORY_FROZEN", "10.0", null),
+                score(4L, date.minusDays(3), "DB_HISTORY_FROZEN", "8.0", null),
+                score(5L, date.minusDays(5), "DB_HISTORY_FROZEN", "14.0", null),
+                score(6L, date.minusDays(6), "DB_HISTORY_FROZEN", "16.0", null),
+                score(7L, date.minusDays(7), "DB_HISTORY_FROZEN", "18.0", null));
+        when(scoreHistoryEntryRepository.findByPlayerAndSourceTypeIn(player, Set.of("DB_HISTORY_FROZEN")))
+                .thenReturn(frozen);
+        List<ScoreHistoryEntry> eventHistory = List.of(
+                score(8L, date.minusDays(1), "GHIN_FROZEN", "6.0", 1),
+                score(9L, date, "TRIP_ROUND", "2.0", null),
+                score(10L, date.plusDays(1), "TRIP_ROUND", "0.0", null));
+        when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(player, "T26", Set.of("GHIN_FROZEN", "TRIP_ROUND")))
+                .thenReturn(eventHistory);
+        assertEquals(new BigDecimal("8.0"), service.calculateEventIndexAsOf(player, trip, date));
+        assertEquals(new BigDecimal("5.3"), service.calculateEventIndexAsOf(player, trip, date.plusDays(1)));
+        trip.setDbHistoryWindowSize(4);
+        trip.setDbHistoryCountingScores(2);
+        assertEquals(new BigDecimal("7.0"), service.calculateEventIndexAsOf(player, trip, date));
+    }
+
+    @Test
+    void configuredGhinDoesNotReadDbHistoryAndUsesWHSWindow() {
+        Player player = player(107L, "GHIN");
+        Trip trip = new Trip();
+        trip.setTripCode("T26");
+        trip.setDbHistoryWindowSize(3);
+        trip.setDbHistoryCountingScores(1);
+        LocalDate date = LocalDate.of(2026, 10, 3);
+        List<ScoreHistoryEntry> entries = java.util.stream.IntStream.rangeClosed(1, 21)
+                .mapToObj(i -> score((long) i, date.minusYears(1), "GHIN_FROZEN",
+                        i == 21 ? "0.0" : String.valueOf(i), i)).toList();
+        when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
+                player, "T26", Set.of("GHIN_FROZEN", "TRIP_ROUND"))).thenReturn(entries);
+        assertEquals(new BigDecimal("4.5"), service.calculateEventIndexAsOf(player, trip, date));
+        verify(scoreHistoryEntryRepository, org.mockito.Mockito.never()).findByPlayerAndSourceTypeIn(
+                player, Set.of("DB_HISTORY_FROZEN"));
+    }
+
+    @Test
+    void configuredDbReducesCountingScoresAndReturnsNullWithoutValidHistory() {
+        Player player = player(108L, "DB_SCORE_HISTORY");
+        Trip trip = new Trip();
+        trip.setTripCode("T26");
+        LocalDate date = LocalDate.of(2026, 10, 3);
+        when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
+                player, "T26", Set.of("GHIN_FROZEN", "TRIP_ROUND"))).thenReturn(List.of());
+        var recent = score(1L, date.minusDays(1), "DB_HISTORY_FROZEN", "9.0", null);
+        var second = score(2L, date.minusDays(2), "DB_HISTORY_FROZEN", "7.0", null);
+        var review = score(3L, date.minusDays(3), "DB_HISTORY_FROZEN", "1.0", null);
+        when(review.getManualDifferentialRequired()).thenReturn(true);
+        when(scoreHistoryEntryRepository.findByPlayerAndSourceTypeIn(player, Set.of("DB_HISTORY_FROZEN")))
+                .thenReturn(List.of(recent, second, review));
+        assertEquals(new BigDecimal("7.0"), service.calculateEventIndexAsOf(player, trip, date));
+        org.junit.jupiter.api.Assertions.assertNull(service.calculateEventIndexAsOf(player, trip, date.minusDays(4)));
+    }
+
+    @Test
+    void legacyMixedEventKeepsOriginalCombinedCalculation() {
+        Player player = player(109L, "DB_SCORE_HISTORY");
+        Trip trip = new Trip();
+        trip.setTripCode("T26");
+        trip.setDbHistoryWindowSize(null);
+        trip.setDbHistoryCountingScores(null);
+        LocalDate date = LocalDate.of(2026, 10, 3);
+        when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
+                player, "T26", Set.of("GHIN_FROZEN", "TRIP_ROUND"))).thenReturn(List.of());
+        List<ScoreHistoryEntry> frozen = java.util.stream.IntStream.rangeClosed(1, 24)
+                .mapToObj(i -> score((long)i, date.minusDays(i), "DB_HISTORY_FROZEN", String.valueOf(i), null)).toList();
+        when(scoreHistoryEntryRepository.findByPlayerAndSourceTypeIn(player, Set.of("DB_HISTORY_FROZEN")))
+                .thenReturn(frozen);
+        assertEquals(service.calculateTripIndexAsOf(player, "T26", date, TripHandicapMethod.GHIN_PLUS_DB_SCORE_HISTORY),
+                service.calculateEventIndexAsOf(player, trip, date));
+        assertEquals(new BigDecimal("4.5"), service.calculateEventIndexAsOf(player, trip, date));
     }
 
     private Player player(Long id, String handicapMethod) {

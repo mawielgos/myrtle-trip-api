@@ -14,6 +14,9 @@ public class TripDetailResponse {
     private Integer plannedRoundCount;
     private Boolean handicapsEnabled;
     private String handicapMethod;
+
+    private Integer dbHistoryWindowSize;
+    private Integer dbHistoryCountingScores;
     private Boolean initialized;
     private String status;
     private Boolean correctionMode;
@@ -165,5 +168,20 @@ public class TripDetailResponse {
 
     public void setHasFemalePlayers(Boolean hasFemalePlayers) {
         this.hasFemalePlayers = hasFemalePlayers;
+    }
+    public Integer getDbHistoryWindowSize() {
+        return dbHistoryWindowSize;
+    }
+
+    public void setDbHistoryWindowSize(Integer dbHistoryWindowSize) {
+        this.dbHistoryWindowSize = dbHistoryWindowSize;
+    }
+
+    public Integer getDbHistoryCountingScores() {
+        return dbHistoryCountingScores;
+    }
+
+    public void setDbHistoryCountingScores(Integer dbHistoryCountingScores) {
+        this.dbHistoryCountingScores = dbHistoryCountingScores;
     }
 }

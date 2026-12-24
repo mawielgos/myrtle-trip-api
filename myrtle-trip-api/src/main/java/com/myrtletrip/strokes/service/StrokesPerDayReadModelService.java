@@ -471,12 +471,7 @@ public class StrokesPerDayReadModelService {
         }
 
         try {
-            return tripHandicapService.calculateTripIndexAsOf(
-                    player,
-                    trip.getTripCode(),
-                    round.getRoundDate(),
-                    trip.getHandicapMethod()
-            );
+            return tripHandicapService.calculateEventIndexAsOf(player, trip, round.getRoundDate());
         } catch (IllegalStateException ex) {
             return null;
         }

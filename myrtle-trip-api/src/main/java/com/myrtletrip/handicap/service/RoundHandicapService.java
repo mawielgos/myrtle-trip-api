@@ -63,7 +63,7 @@ public class RoundHandicapService {
             throw new IllegalStateException("Frozen GHIN handicap index is required for " + player.getDisplayName());
         }
 
-        return tripHandicapService.calculateTripIndexAsOf(player, handicapGroupCode, round.getRoundDate(), trip.getHandicapMethod());
+        return tripHandicapService.calculateEventIndexAsOf(player, trip, round.getRoundDate());
     }
 
     public Integer calculateCourseHandicap(Scorecard scorecard, String handicapGroupCode) {

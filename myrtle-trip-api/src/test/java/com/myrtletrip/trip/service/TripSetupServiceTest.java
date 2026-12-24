@@ -134,6 +134,30 @@ class TripSetupServiceTest {
         assertTrue(error.getMessage().contains("Frozen GHIN Index is required"));
     }
 
+    @Test
+    void persistsCustomDbHistoryPolicy() {
+        TripSetupRequest request = validSetupRequest();
+        request.setDbHistoryWindowSize(8);
+        request.setDbHistoryCountingScores(4);
+        when(tripRepository.findByTripCode("MYR26")).thenReturn(Optional.empty());
+        when(tripPlannedRoundService.resolvePlannedRoundCount(null)).thenReturn(5);
+        when(tripRepository.saveAndFlush(any(Trip.class))).thenAnswer(call -> call.getArgument(0));
+        Trip saved = tripSetupService.createOrUpdateTripRoster(request);
+        assertEquals(8, saved.getDbHistoryWindowSize());
+        assertEquals(4, saved.getDbHistoryCountingScores());
+    }
+
+    @Test
+    void rejectsCountingMoreScoresThanWindow() {
+        TripSetupRequest request = validSetupRequest();
+        request.setDbHistoryWindowSize(4);
+        request.setDbHistoryCountingScores(5);
+        when(tripRepository.findByTripCode("MYR26")).thenReturn(Optional.empty());
+        when(tripPlannedRoundService.resolvePlannedRoundCount(null)).thenReturn(5);
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> tripSetupService.createOrUpdateTripRoster(request)).getMessage().contains("DB history"));
+    }
+
     private TripSetupRequest validSetupRequest() {
         TripSetupRequest request = new TripSetupRequest();
         request.setTripCode("MYR26");

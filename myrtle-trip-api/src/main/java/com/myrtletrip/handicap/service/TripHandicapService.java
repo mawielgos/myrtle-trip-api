@@ -3,6 +3,8 @@ package com.myrtletrip.handicap.service;
 import com.myrtletrip.handicap.dto.PlayerTripIndexResponse;
 import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.trip.model.TripHandicapMethod;
+import com.myrtletrip.trip.entity.Trip;
+import com.myrtletrip.trip.entity.TripStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,6 +23,25 @@ public class TripHandicapService {
                                TripHandicapCalculationService calculationService) {
         this.routingService = routingService;
         this.calculationService = calculationService;
+    }
+
+    public BigDecimal calculateEventIndex(Player player, Trip trip) {
+        // During planning, evaluate the index as of event start, including future
+        // planned events. During play, today's scores count on the next day.
+        LocalDate date = LocalDate.now();
+        if (trip.getTripStartDate() != null
+                && (TripStatus.PLANNING.equals(trip.getStatus()) || date.isBefore(trip.getTripStartDate()))) {
+            date = trip.getTripStartDate();
+        }
+        if (TripStatus.COMPLETE.equals(trip.getStatus()) && trip.getTripEndDate() != null
+                && date.isAfter(trip.getTripEndDate().plusDays(1))) {
+            date = trip.getTripEndDate().plusDays(1);
+        }
+        return calculateEventIndexAsOf(player, trip, date);
+    }
+
+    public BigDecimal calculateEventIndexAsOf(Player player, Trip trip, LocalDate asOfDate) {
+        return calculationService.loadEventHistory(player, trip).select(asOfDate, false).index();
     }
 
     public List<PlayerTripIndexResponse> calculateTripIndexes(String handicapGroupCode, List<Player> players) {

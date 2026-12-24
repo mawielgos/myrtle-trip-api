@@ -43,7 +43,7 @@ class HandicapCardServiceTest {
 
     @BeforeEach
     void setUp() {
-        HandicapCardCalculationService calculationService = new HandicapCardCalculationService(scoreHistoryEntryRepository);
+        HandicapCardCalculationService calculationService = new HandicapCardCalculationService(new com.myrtletrip.handicap.service.TripHandicapCalculationService(scoreHistoryEntryRepository));
         HandicapCardReadModelService readModelService = new HandicapCardReadModelService(
                 tripRepository, tripPlayerRepository, calculationService);
         service = new HandicapCardService(readModelService);
@@ -153,7 +153,7 @@ class HandicapCardServiceTest {
         when(scoreHistoryEntryRepository.findByPlayerAndSourceTypeIn(eq(player), eq(Set.of("DB_HISTORY_FROZEN"))))
                 .thenReturn(List.of(s1, s2, s3, review));
         when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
-                eq(player), eq("T26"), eq(Set.of("TRIP_ROUND"))))
+                eq(player), eq("T26"), eq(Set.of("GHIN_FROZEN", "TRIP_ROUND"))))
                 .thenReturn(List.of());
 
         HandicapCardListResponse response = service.getTripHandicapCards(10L, asOf);
@@ -175,6 +175,9 @@ class HandicapCardServiceTest {
         lenient().when(trip.getTripCode()).thenReturn("T26");
         lenient().when(trip.getTripYear()).thenReturn(2026);
         lenient().when(trip.getHandicapMethod()).thenReturn(method);
+        lenient().when(trip.getHandicapsEnabled()).thenReturn(true);
+        lenient().when(trip.getDbHistoryWindowSize()).thenReturn(6);
+        lenient().when(trip.getDbHistoryCountingScores()).thenReturn(3);
         return trip;
     }
 

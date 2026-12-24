@@ -1,6 +1,9 @@
 package com.myrtletrip.handicap.service;
 
 import com.myrtletrip.player.entity.Player;
+import com.myrtletrip.trip.entity.Trip;
+import com.myrtletrip.trip.model.TripHandicapMethod;
+import java.util.Locale;
 import com.myrtletrip.scorehistory.entity.ScoreHistoryEntry;
 import com.myrtletrip.scorehistory.repository.ScoreHistoryEntryRepository;
 import org.springframework.stereotype.Service;
@@ -27,6 +30,84 @@ public class TripHandicapCalculationService {
 
     public TripHandicapCalculationService(ScoreHistoryEntryRepository scoreHistoryEntryRepository) {
         this.scoreHistoryEntryRepository = scoreHistoryEntryRepository;
+    }
+
+    /**
+     * The event's single source of truth for the history window, counting scores and index.
+     * Null configuration identifies a pre-policy mixed event; its original scoring rule is retained.
+     */
+    public EventHistory loadEventHistory(Player player, Trip trip) {
+        if (trip == null) throw new IllegalArgumentException("Trip is required");
+        validateInputs(player, trip.getTripCode());
+        String method = player.getHandicapMethod() == null ? "" : player.getHandicapMethod().trim().toUpperCase(Locale.ROOT);
+        String group = trip.getTripCode();
+        if (TripHandicapMethod.FROZEN_GHIN_INDEX.equals(trip.getHandicapMethod())) {
+            throw new IllegalStateException("Frozen index is required");
+        }
+        boolean mixed = !TripHandicapMethod.GHIN_HISTORY.equals(trip.getHandicapMethod());
+        boolean legacy = mixed && trip.getDbHistoryWindowSize() == null && trip.getDbHistoryCountingScores() == null;
+        boolean hasGhin = "GHIN".equals(method)
+                || (player.getGhinNumber() != null && !player.getGhinNumber().isBlank());
+        boolean db = mixed && !legacy && !hasGhin;
+        List<ScoreHistoryEntry> entries;
+        if (legacy) {
+            entries = loadCombinedGhinAndDbScoreHistoryEligibleEntries(player, group);
+        } else if (db) {
+            // Manual Score History (including explicitly imported prior DB rounds) is
+            // stored as event-specific GHIN_FROZEN rows by the existing admin workflow.
+            // For a non-GHIN golfer these are manually supplied DB baseline scores.
+            entries = loadCombinedGhinAndDbScoreHistoryEligibleEntries(player, group);
+        } else {
+            entries = scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
+                    player, group, Set.of(SOURCE_GHIN_FROZEN, SOURCE_TRIP_ROUND));
+        }
+        Comparator<ScoreHistoryEntry> order = db
+                ? Comparator.comparing(ScoreHistoryEntry::getScoreDate, Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(ScoreHistoryEntry::getId, Comparator.nullsLast(Comparator.reverseOrder()))
+                : this::compareForGhinTripOrder;
+        return new EventHistory(entries.stream().filter(Objects::nonNull).sorted(order).toList(),
+                db ? trip.getDbHistoryWindowSize() : 20,
+                db ? trip.getDbHistoryCountingScores() : 8,
+                db ? "DB Score History" : legacy ? "Legacy combined history" : "GHIN/WHS",
+                db, legacy);
+    }
+
+    public record HistorySelection(List<ScoreHistoryEntry> window, List<ScoreHistoryEntry> used,
+                                   BigDecimal index, int eligibleCount) { }
+
+    public record EventHistory(List<ScoreHistoryEntry> orderedEntries, int windowSize, int countingScores,
+                               String label, boolean db, boolean legacy) {
+        public boolean valid(ScoreHistoryEntry entry) {
+            // Historical events retain the eligibility of the former scoring engine.
+            return entry.getDifferential() != null
+                    && (legacy || !Boolean.TRUE.equals(entry.getManualDifferentialRequired()));
+        }
+
+        public HistorySelection select(LocalDate asOfDate, boolean includeSameDay) {
+            if (asOfDate == null) throw new IllegalArgumentException("asOfDate is required");
+            List<ScoreHistoryEntry> eligible = orderedEntries.stream()
+                    .filter(this::valid)
+                    .filter(e -> e.getScoreDate() != null && (e.getScoreDate().isBefore(asOfDate)
+                            || (includeSameDay && e.getScoreDate().equals(asOfDate))))
+                    .toList();
+            List<ScoreHistoryEntry> window = eligible.stream().limit(windowSize).toList();
+            int n = window.size();
+            int count = db ? (n == 0 ? 0 : Math.max(1, n * countingScores / windowSize))
+                    : determineWhsDifferentialsToUse(n);
+            List<ScoreHistoryEntry> used = window.stream()
+                    .sorted(Comparator.comparing(ScoreHistoryEntry::getDifferential)
+                            .thenComparing(ScoreHistoryEntry::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .limit(count).toList();
+            BigDecimal index = used.isEmpty() ? null : used.stream().map(ScoreHistoryEntry::getDifferential)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .divide(BigDecimal.valueOf(used.size()), 1, RoundingMode.HALF_UP);
+            return new HistorySelection(window, used, index, eligible.size());
+        }
+
+        public String calculationLabel(HistorySelection selection) {
+            return label + ": latest " + selection.window().size() + " valid score(s), using lowest "
+                    + selection.used().size() + ".";
+        }
     }
 
     public BigDecimal calculateGhinTripIndex(Player player, String handicapGroupCode) {
@@ -274,7 +355,7 @@ public class TripHandicapCalculationService {
         return sum.divide(BigDecimal.valueOf(numberToUse), 1, RoundingMode.HALF_UP);
     }
 
-    private int determineWhsDifferentialsToUse(int scoreCount) {
+    private static int determineWhsDifferentialsToUse(int scoreCount) {
         if (scoreCount < 3) return 0;
         if (scoreCount <= 5) return 1;
         if (scoreCount <= 8) return 2;

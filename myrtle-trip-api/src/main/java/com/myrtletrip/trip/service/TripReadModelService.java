@@ -118,6 +118,8 @@ public class TripReadModelService {
         response.setPlannedRoundCount(tripPlannedRoundService.resolvePlannedRoundCount(trip.getPlannedRoundCount()));
         response.setHandicapsEnabled(trip.getHandicapsEnabled() == null ? Boolean.TRUE : trip.getHandicapsEnabled());
         response.setHandicapMethod(trip.getHandicapMethod() != null ? trip.getHandicapMethod().name() : DEFAULT_HANDICAP_METHOD.name());
+        response.setDbHistoryWindowSize(trip.getDbHistoryWindowSize());
+        response.setDbHistoryCountingScores(trip.getDbHistoryCountingScores());
         response.setInitialized(trip.getInitialized());
         response.setStatus(trip.getStatus() != null ? trip.getStatus().name() : null);
         response.setCorrectionMode(Boolean.TRUE.equals(trip.getCorrectionMode()));
@@ -160,10 +162,13 @@ public class TripReadModelService {
             BigDecimal handicapIndex = null;
 
             try {
-                if (TripHandicapMethod.FROZEN_GHIN_INDEX.equals(trip.getHandicapMethod())) {
+                if (Boolean.FALSE.equals(trip.getHandicapsEnabled())) {
+                    handicapIndex = BigDecimal.ZERO;
+                } else if (TripHandicapMethod.FROZEN_GHIN_INDEX.equals(trip.getHandicapMethod())
+                        || tripPlayer.getFrozenHandicapIndex() != null) {
                     handicapIndex = tripPlayer.getFrozenHandicapIndex();
                 } else if (trip.getTripCode() != null && !trip.getTripCode().isBlank()) {
-                    handicapIndex = tripHandicapService.calculateTripIndex(player, trip.getTripCode(), resolveEffectiveHandicapMethod(trip));
+                    handicapIndex = tripHandicapService.calculateEventIndex(player, trip);
                 }
             } catch (Exception ex) {
                 handicapIndex = null;
@@ -287,12 +292,7 @@ public class TripReadModelService {
         return false;
     }
 
-    private TripHandicapMethod resolveEffectiveHandicapMethod(Trip trip) {
-        if (trip == null || trip.getHandicapMethod() == null) {
-            return DEFAULT_HANDICAP_METHOD;
-        }
-        return trip.getHandicapMethod();
-    }
+
 
     private Integer resolveCurrentRoundScrambleTeamSize(Round round) {
         if (round == null || !roundEventCapabilityService.isScrambleRound(round)) {

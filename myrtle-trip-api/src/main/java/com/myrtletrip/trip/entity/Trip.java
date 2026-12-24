@@ -57,6 +57,11 @@ public class Trip {
     @Column(name = "handicap_method", nullable = false, length = 40)
     private TripHandicapMethod handicapMethod = TripHandicapMethod.GHIN_PLUS_DB_SCORE_HISTORY;
 
+    @Column(name = "db_history_window_size")
+    private Integer dbHistoryWindowSize = 6;
+    @Column(name = "db_history_counting_scores")
+    private Integer dbHistoryCountingScores = 3;
+
     public Long getId() {
         return id;
     }
@@ -183,6 +188,21 @@ public class Trip {
 
     public void setHandicapMethod(TripHandicapMethod handicapMethod) {
         this.handicapMethod = handicapMethod;
+    }
+    public Integer getDbHistoryWindowSize() {
+        return dbHistoryWindowSize;
+    }
+
+    public void setDbHistoryWindowSize(Integer dbHistoryWindowSize) {
+        this.dbHistoryWindowSize = dbHistoryWindowSize;
+    }
+
+    public Integer getDbHistoryCountingScores() {
+        return dbHistoryCountingScores;
+    }
+
+    public void setDbHistoryCountingScores(Integer dbHistoryCountingScores) {
+        this.dbHistoryCountingScores = dbHistoryCountingScores;
     }
 }
 

@@ -139,6 +139,7 @@ class TripReadModelServiceTest {
 
         when(trip.getTripCode()).thenReturn("MYR26");
         when(trip.getHandicapMethod()).thenReturn(TripHandicapMethod.FROZEN_GHIN_INDEX);
+        when(trip.getHandicapsEnabled()).thenReturn(true);
         when(player.getId()).thenReturn(20L);
         when(player.getDisplayName()).thenReturn("Player One");
         when(player.getGhinNumber()).thenReturn("12345");

@@ -95,6 +95,13 @@ public class TripSetupService {
         TripHandicapMethod resolvedHandicapMethod = resolveTripHandicapMethod(request.getHandicapMethod());
         validateTripHandicapPolicy(request, resolvedHandicapMethod);
         validateTripDatesAndRoundCount(request);
+        int dbWindow = request.getDbHistoryWindowSize() != null ? request.getDbHistoryWindowSize()
+                : trip.getDbHistoryWindowSize() != null ? trip.getDbHistoryWindowSize() : 6;
+        int dbCounting = request.getDbHistoryCountingScores() != null ? request.getDbHistoryCountingScores()
+                : trip.getDbHistoryCountingScores() != null ? trip.getDbHistoryCountingScores() : 3;
+        if (dbWindow < 1 || dbWindow > 100 || dbCounting < 1 || dbCounting > dbWindow) {
+            throw new IllegalArgumentException("DB history must use 1–100 recent scores and at least one counting score, no more than the window.");
+        }
 
         trip.setTripCode(request.getTripCode());
         trip.setName(request.getName());
@@ -105,6 +112,8 @@ public class TripSetupService {
         trip.setPlannedRoundCount(tripPlannedRoundService.resolvePlannedRoundCount(request.getPlannedRoundCount()));
         trip.setHandicapsEnabled(request.getHandicapsEnabled() == null ? Boolean.TRUE : request.getHandicapsEnabled());
         trip.setHandicapMethod(resolvedHandicapMethod);
+        trip.setDbHistoryWindowSize(dbWindow);
+        trip.setDbHistoryCountingScores(dbCounting);
 
         if (isNewTrip && trip.getInitialized() == null) {
             trip.setInitialized(false);

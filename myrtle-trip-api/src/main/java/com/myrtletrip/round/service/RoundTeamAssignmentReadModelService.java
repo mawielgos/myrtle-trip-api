@@ -371,7 +371,7 @@ public class RoundTeamAssignmentReadModelService {
         }
 
         try {
-            response.setTripIndex(tripHandicapService.calculateTripIndexAsOf(player, handicapGroupCode, seedingAsOfDate, round.getTrip().getHandicapMethod()));
+            response.setTripIndex(tripHandicapService.calculateEventIndexAsOf(player, round.getTrip(), seedingAsOfDate));
         } catch (RuntimeException ignored) {
             response.setTripIndex(null);
         }
