@@ -222,52 +222,40 @@ public class RoundEventResultService {
         row.setResultKind(eventResult.getResultKind());
 
         if ("INDIVIDUAL".equals(eventResult.getResultKind())) {
-            if (eventResult.getIndividualResults() == null || eventResult.getIndividualResults().isEmpty()) {
+            if (eventResult.getIndividualResults() == null) {
                 return null;
             }
-            IndividualEventResult winner = eventResult.getIndividualResults().get(0);
-            row.setWinnerName(winner.getPlayerName());
-            row.setWinningTotal(scoreForEvent(eventResult.getEventType(), winner));
-            row.setRank(winner.getRank());
-            row.setTied(hasIndividualTieForRank(winner, eventResult.getIndividualResults()));
+            List<IndividualEventResult> winners = eventResult.getIndividualResults().stream()
+                    .filter(result -> Integer.valueOf(1).equals(result.getRank()))
+                    .filter(result -> scoreForEvent(eventResult.getEventType(), result) != null)
+                    .toList();
+            if (winners.isEmpty()) {
+                return null;
+            }
+            row.setWinnerNames(winners.stream().map(IndividualEventResult::getPlayerName).toList());
+            row.setWinningTotal(scoreForEvent(eventResult.getEventType(), winners.getFirst()));
+            row.setRank(1);
+            row.setTied(winners.size() > 1);
             return row;
         }
 
-        if (eventResult.getTeamResults() == null || eventResult.getTeamResults().isEmpty()) {
+        if (eventResult.getTeamResults() == null) {
             return null;
         }
-        TeamGameResult winner = eventResult.getTeamResults().get(0);
-        row.setWinnerName(winner.getTeamName());
-        row.setWinningTotal(scoreForTeamEvent(eventResult.getEventType(), winner));
-        row.setRank(winner.getPlacement());
-        row.setTied(hasTeamTieForRank(winner, eventResult.getTeamResults()));
+        // Detailed team results are intentionally in team-number order, not rank order.
+        // Only an actual first-place result is a winner; unscored teams have no placement.
+        List<TeamGameResult> winners = eventResult.getTeamResults().stream()
+                .filter(result -> Integer.valueOf(1).equals(result.getPlacement()))
+                .filter(result -> scoreForTeamEvent(eventResult.getEventType(), result) != null)
+                .toList();
+        if (winners.isEmpty()) {
+            return null;
+        }
+        row.setWinnerNames(winners.stream().map(TeamGameResult::getTeamName).toList());
+        row.setWinningTotal(scoreForTeamEvent(eventResult.getEventType(), winners.getFirst()));
+        row.setRank(1);
+        row.setTied(winners.size() > 1);
         return row;
-    }
-
-    private Boolean hasIndividualTieForRank(IndividualEventResult winner, List<IndividualEventResult> results) {
-        if (winner == null || winner.getRank() == null || results == null) {
-            return false;
-        }
-        int count = 0;
-        for (IndividualEventResult result : results) {
-            if (winner.getRank().equals(result.getRank())) {
-                count++;
-            }
-        }
-        return count > 1;
-    }
-
-    private Boolean hasTeamTieForRank(TeamGameResult winner, List<TeamGameResult> results) {
-        if (winner == null || winner.getPlacement() == null || results == null) {
-            return false;
-        }
-        int count = 0;
-        for (TeamGameResult result : results) {
-            if (winner.getPlacement().equals(result.getPlacement())) {
-                count++;
-            }
-        }
-        return count > 1;
     }
 
     private Integer scoreForTeamEvent(RoundEventType eventType, TeamGameResult result) {

@@ -2,6 +2,8 @@ package com.myrtletrip.event.dto;
 
 import com.myrtletrip.event.model.RoundEventType;
 
+import java.util.List;
+
 public class RoundEventSnapshotRow {
 
     private Long eventId;
@@ -9,6 +11,7 @@ public class RoundEventSnapshotRow {
     private String eventName;
     private String resultKind;
     private String winnerName;
+    private List<String> winnerNames = List.of();
     private Integer winningTotal;
     private Integer rank;
     private Boolean tied;
@@ -28,6 +31,11 @@ public class RoundEventSnapshotRow {
     public String getWinnerName() { return winnerName; }
     public void setWinnerName(String winnerName) { this.winnerName = winnerName; }
 
+    public List<String> getWinnerNames() { return winnerNames; }
+    public void setWinnerNames(List<String> winnerNames) {
+        this.winnerNames = winnerNames;
+        this.winnerName = String.join(" / ", winnerNames);
+    }
     public Integer getWinningTotal() { return winningTotal; }
     public void setWinningTotal(Integer winningTotal) { this.winningTotal = winningTotal; }
 
