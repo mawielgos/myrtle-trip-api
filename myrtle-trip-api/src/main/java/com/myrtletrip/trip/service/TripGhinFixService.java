@@ -1,6 +1,11 @@
 package com.myrtletrip.trip.service;
 
 import com.myrtletrip.player.entity.Player;
+import com.myrtletrip.round.repository.RoundRepository;
+import com.myrtletrip.round.service.FutureRoundHandicapRefreshService;
+import com.myrtletrip.scorehistory.service.RoundScoreHistorySyncService;
+import jakarta.persistence.EntityManager;
+import java.util.Objects;
 import com.myrtletrip.scorehistory.entity.ScoreHistoryEntry;
 import com.myrtletrip.scorehistory.repository.ScoreHistoryEntryRepository;
 import com.myrtletrip.trip.dto.GhinFixRowResponse;
@@ -23,11 +28,21 @@ public class TripGhinFixService {
 
     private final TripRepository tripRepository;
     private final ScoreHistoryEntryRepository scoreHistoryEntryRepository;
+    private final RoundRepository rounds;
+    private final TripEditingGuardService guard;
+    private final FutureRoundHandicapRefreshService futureHandicaps;
+    private final EntityManager entityManager;
 
     public TripGhinFixService(TripRepository tripRepository,
-                              ScoreHistoryEntryRepository scoreHistoryEntryRepository) {
+                              ScoreHistoryEntryRepository scoreHistoryEntryRepository,
+                              RoundRepository rounds, TripEditingGuardService guard,
+                              FutureRoundHandicapRefreshService futureHandicaps, EntityManager entityManager) {
         this.tripRepository = tripRepository;
         this.scoreHistoryEntryRepository = scoreHistoryEntryRepository;
+        this.rounds = rounds;
+        this.guard = guard;
+        this.futureHandicaps = futureHandicaps;
+        this.entityManager = entityManager;
     }
 
     @Transactional(readOnly = true)
@@ -43,6 +58,11 @@ public class TripGhinFixService {
 
         List<GhinFixRowResponse> responses = new ArrayList<>();
 
+        for (ScoreHistoryEntry entry : scoreHistoryEntryRepository
+                .findByHandicapGroupCodeAndSourceTypeAndManualDifferentialRequiredTrueOrderByPlayer_DisplayNameAscPostingOrderAscIdAsc(
+                        trip.getTripCode(), RoundScoreHistorySyncService.SOURCE_TRIP_ROUND)) {
+            if (isPartialRoundForTrip(entry, trip)) responses.add(mapRow(entry));
+        }
         for (ScoreHistoryEntry entry : entries) {
             responses.add(mapRow(entry));
         }
@@ -56,7 +76,6 @@ public class TripGhinFixService {
                                       SaveGhinFixRequest request) {
         Trip trip = getTripWithCode(tripId);
 
-        assertTripSetupEditable(trip);
 
         if (request == null || request.getDifferential() == null) {
             throw new IllegalArgumentException("Differential is required.");
@@ -65,22 +84,51 @@ public class TripGhinFixService {
         BigDecimal normalizedDifferential =
                 request.getDifferential().setScale(3, RoundingMode.HALF_UP);
 
-        ScoreHistoryEntry entry =
-                scoreHistoryEntryRepository
-                        .findByIdAndHandicapGroupCodeAndSourceType(
-                                scoreHistoryEntryId,
-                                trip.getTripCode(),
-                                SOURCE_GHIN_FROZEN
-                        )
-                        .orElseThrow(() ->
-                                new IllegalArgumentException("GHIN fix row not found: " + scoreHistoryEntryId)
-                        );
+        ScoreHistoryEntry entry = scoreHistoryEntryRepository
+                .findByIdAndHandicapGroupCodeAndSourceType(scoreHistoryEntryId, trip.getTripCode(), SOURCE_GHIN_FROZEN)
+                .orElse(null);
+        if (entry != null) {
+            assertTripSetupEditable(trip);
+        } else {
+            entry = scoreHistoryEntryRepository
+                    .findByIdAndHandicapGroupCodeAndSourceType(scoreHistoryEntryId, trip.getTripCode(),
+                            RoundScoreHistorySyncService.SOURCE_TRIP_ROUND)
+                    .orElseThrow(() -> new IllegalArgumentException("GHIN fix row not found: " + scoreHistoryEntryId));
+            if (!isPartialRoundForTrip(entry, trip)) {
+                throw new IllegalArgumentException("Only partial event rounds can receive a manual differential.");
+            }
+            rounds.findByIdForUpdate(entry.getRound().getId())
+                    .orElseThrow(() -> new IllegalArgumentException("Round not found"));
+            entityManager.refresh(entry);
+            guard.assertCorrectionAllowed(trip);
+            if (trip.isArchived() || !isPartialRoundForTrip(entry, trip)
+                    || !Boolean.TRUE.equals(entry.getManualDifferentialRequired())
+                    || !Objects.equals(entry.getPartialRoundSignature(), request.getPartialRoundSignature())) {
+                throw new IllegalStateException("Partial score changed or is locked. Reload GHIN Fixes.");
+            }
+            if (normalizedDifferential.abs().compareTo(new BigDecimal("999.999")) > 0) {
+                throw new IllegalArgumentException("Differential is outside the supported range.");
+            }
+        }
 
         entry.setDifferential(normalizedDifferential);
         entry.setManualDifferentialRequired(false);
 
         ScoreHistoryEntry saved = scoreHistoryEntryRepository.save(entry);
+        if (isPartialRoundForTrip(saved, trip)) {
+            // Only future unscored rounds are updated; no finalized scores or prizes are recalculated.
+            scoreHistoryEntryRepository.flush();
+            futureHandicaps.refreshAfter(saved.getRound());
+        }
         return mapRow(saved);
+    }
+
+    private boolean isPartialRoundForTrip(ScoreHistoryEntry entry, Trip trip) {
+        return entry.getRound() != null && entry.getRound().getTrip() != null
+                && Objects.equals(trip.getId(), entry.getRound().getTrip().getId())
+                && Boolean.TRUE.equals(entry.getRound().getFinalized())
+                && entry.getPartialRoundSignature() != null && entry.getHolesPlayed() != null
+                && entry.getHolesPlayed() >= 9 && entry.getHolesPlayed() < 18;
     }
 
     private void assertTripSetupEditable(Trip trip) {
@@ -107,6 +155,10 @@ public class TripGhinFixService {
 
         GhinFixRowResponse response = new GhinFixRowResponse();
         response.setScoreHistoryEntryId(entry.getId());
+        response.setRoundNumber(entry.getRound() == null ? null : entry.getRound().getRoundNumber());
+        response.setScoreDate(entry.getScoreDate());
+        response.setCourseName(entry.getCourseName());
+        response.setPartialRoundSignature(entry.getPartialRoundSignature());
         response.setPlayerId(player != null ? player.getId() : null);
         response.setPlayerName(buildPlayerName(player));
         response.setGhinNumber(player != null ? player.getGhinNumber() : null);

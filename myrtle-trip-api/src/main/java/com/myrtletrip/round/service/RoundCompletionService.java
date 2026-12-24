@@ -138,7 +138,8 @@ public class RoundCompletionService {
         roundRepository.save(round);
 
         for (Scorecard sc : scorecards) {
-            if (isActiveParticipant(sc)) {
+            if (isActiveParticipant(sc) || (ScorecardParticipationStatus.WITHDRAWN.equals(sc.getParticipationStatus())
+                    && sc.getWithdrawalHoleNumber() != null && sc.getWithdrawalHoleNumber() >= 9)) {
                 roundScoreHistorySyncService.syncFinalizedScorecard(sc);
             }
         }

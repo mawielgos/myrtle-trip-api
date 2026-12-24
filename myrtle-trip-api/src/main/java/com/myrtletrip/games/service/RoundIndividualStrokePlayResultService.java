@@ -24,6 +24,7 @@ public class RoundIndividualStrokePlayResultService {
         List<TeamGameResult> playerResults = new ArrayList<>();
         for (TeamScoringData group : data.getTeams()) {
             for (PlayerScoringData player : group.getPlayers()) {
+                if (player.isGhost()) continue;
                 TeamGameResult playerResult = new TeamGameResult();
                 playerResult.setTeamId(player.getPlayerId());
                 playerResult.setTeamName(player.getPlayerName());
@@ -91,25 +92,11 @@ public class RoundIndividualStrokePlayResultService {
     }
 
     private Integer totalGross(PlayerScoringData player) {
-        int total = 0;
-        for (PlayerHoleScoringData hole : player.getHoles()) {
-            if (hole.getGross() == null) {
-                return null;
-            }
-            total += hole.getGross();
-        }
-        return total;
+        return player.individualTotal(true);
     }
 
     private Integer totalNet(PlayerScoringData player) {
-        int total = 0;
-        for (PlayerHoleScoringData hole : player.getHoles()) {
-            if (hole.getNet() == null) {
-                return null;
-            }
-            total += hole.getNet();
-        }
-        return total;
+        return player.individualTotal(false);
     }
 
     private void assignPlacements(List<TeamGameResult> playerResults) {

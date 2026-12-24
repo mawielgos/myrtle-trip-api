@@ -70,6 +70,13 @@ public class ScoreHistoryEntry {
     @Column(name = "manual_differential_required", nullable = false)
     private Boolean manualDifferentialRequired = false;
 
+    // Identifies the actual partial score/tee reviewed by an administrator.
+    @Column(name = "partial_round_signature", length = 512)
+    private String partialRoundSignature;
+
+    public String getPartialRoundSignature() { return partialRoundSignature; }
+    public void setPartialRoundSignature(String value) { partialRoundSignature = value; }
+
     public Long getId() {
         return id;
     }

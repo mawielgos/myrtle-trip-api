@@ -5,6 +5,19 @@ import java.math.BigDecimal;
 public class GhinFixRowResponse {
 
     private Long scoreHistoryEntryId;
+    private Integer roundNumber;
+    private java.time.LocalDate scoreDate;
+    private String courseName;
+    private String partialRoundSignature;
+
+    public Integer getRoundNumber() { return roundNumber; }
+    public void setRoundNumber(Integer roundNumber) { this.roundNumber = roundNumber; }
+    public java.time.LocalDate getScoreDate() { return scoreDate; }
+    public void setScoreDate(java.time.LocalDate scoreDate) { this.scoreDate = scoreDate; }
+    public String getCourseName() { return courseName; }
+    public void setCourseName(String courseName) { this.courseName = courseName; }
+    public String getPartialRoundSignature() { return partialRoundSignature; }
+    public void setPartialRoundSignature(String signature) { this.partialRoundSignature = signature; }
     private Long playerId;
     private String playerName;
     private String ghinNumber;

@@ -41,6 +41,10 @@ public class RoundTeamGameResultService {
         RoundScoringData data = context.getScoringData();
         for (TeamScoringData team : data.getTeams()) {
             for (int holeNumber = 1; holeNumber <= 18; holeNumber++) {
+                if (context.getEventType() == RoundEventType.TEAM_MIDDLE_MAN) {
+                    if (MiddleManHoleScores.sorted(team, holeNumber).size() != 4) return false;
+                    continue;
+                }
                 int requiredScoreCount = requiredScoreCountForHole(context.getEventType(), holeNumber);
                 int grossCount = 0;
                 int netCount = 0;
@@ -79,9 +83,6 @@ public class RoundTeamGameResultService {
         }
         if (eventType == RoundEventType.TEAM_TWO_MAN_LOW_NET) {
             return 1;
-        }
-        if (eventType == RoundEventType.TEAM_MIDDLE_MAN) {
-            return 4;
         }
         return 1;
     }

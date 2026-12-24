@@ -10,6 +10,9 @@ import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.service.RoundEventCapabilityService;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
+import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
+import com.myrtletrip.scoreentry.entity.HoleScore;
+import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
 import com.myrtletrip.standings.dto.TournamentStandingsResponse;
 import com.myrtletrip.tournament.model.TournamentCompetitionType;
@@ -42,6 +45,8 @@ class TournamentStandingsServiceTest {
     @Mock private TripTournamentService tripTournamentService;
     @Mock private RoundRepository roundRepository;
     @Mock private ScorecardRepository scorecardRepository;
+    @Mock private HoleScoreRepository holeScoreRepository;
+    private final java.util.Map<Long, List<HoleScore>> holesByRound = new java.util.HashMap<>();
     @Mock private PrizeScheduleRepository prizeScheduleRepository;
     @Mock private RoundEventCapabilityService roundEventCapabilityService;
 
@@ -49,12 +54,15 @@ class TournamentStandingsServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(holeScoreRepository.findByScorecard_Round_Id(anyLong()))
+                .thenAnswer(inv -> holesByRound.getOrDefault(inv.getArgument(0), List.of()));
         TournamentStandingsCalculationService calculationService = new TournamentStandingsCalculationService(
                 tripRepository,
                 tripPlayerRepository,
                 tripTournamentService,
                 roundRepository,
                 scorecardRepository,
+                holeScoreRepository,
                 roundEventCapabilityService
         );
         TournamentStandingsPayoutService payoutService = new TournamentStandingsPayoutService(prizeScheduleRepository);
@@ -216,12 +224,15 @@ class TournamentStandingsServiceTest {
                 List.of(plannedRound(trip, 1), plannedRound(trip, 2), plannedRound(trip, 3)));
         when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(1L))
                 .thenReturn(List.of(one, two, three, scramble, notIncluded, unfinalized));
-        when(scorecardRepository.findByRound_Id(101L)).thenReturn(List.of(
-                scorecard(one, alice, 75, 69), scorecard(one, bob, 78, 70)));
-        when(scorecardRepository.findByRound_Id(102L)).thenReturn(List.of(
-                scorecard(two, alice, 77, 71), scorecard(two, bob, 76, 70)));
-        when(scorecardRepository.findByRound_Id(103L)).thenReturn(List.of(
-                scorecard(three, alice, 78, 71), scorecard(three, bob, 75, 69)));
+        List<Scorecard> roundOneCards = List.of(
+                scorecard(one, alice, 75, 69), scorecard(one, bob, 78, 70));
+        List<Scorecard> roundTwoCards = List.of(
+                scorecard(two, alice, 77, 71), scorecard(two, bob, 76, 70));
+        List<Scorecard> roundThreeCards = List.of(
+                scorecard(three, alice, 78, 71), scorecard(three, bob, 75, 69));
+        when(scorecardRepository.findByRound_Id(101L)).thenReturn(roundOneCards);
+        when(scorecardRepository.findByRound_Id(102L)).thenReturn(roundTwoCards);
+        when(scorecardRepository.findByRound_Id(103L)).thenReturn(roundThreeCards);
         PrizeSchedule schedule = new PrizeSchedule();
         schedule.setPayouts(new ArrayList<>(List.of(payout(schedule, 1, "100.00"), payout(schedule, 2, "60.00"))));
         when(prizeScheduleRepository.findByTrip_IdAndGameKey(1L, "TOURNAMENT_LOW_NET"))
@@ -257,6 +268,46 @@ class TournamentStandingsServiceTest {
         verify(scorecardRepository, never()).findByRound_Id(104L);
         verify(scorecardRepository, never()).findByRound_Id(105L);
         verify(scorecardRepository, never()).findByRound_Id(106L);
+    }
+
+    @Test
+    void finalizedTournamentPaysEligiblePlayersDespiteWithdrawalMissingAndIncompleteCards() {
+        Trip trip = trip(1L, "Event");
+        Player alice = player(10L, "Alice");
+        Player bob = player(20L, "Bob");
+        Player cara = player(30L, "Cara");
+        Player dan = player(40L, "Dan");
+        Round first = round(101L, trip, 1, true, 72);
+        Round second = round(102L, trip, 2, true, 72);
+        Scorecard wd = scorecard(second, bob, 32, 25);
+        wd.setParticipationStatus(ScorecardParticipationStatus.WITHDRAWN);
+        wd.setWithdrawalHoleNumber(9);
+        Scorecard incomplete = scorecard(second, dan, 30, 20);
+        holesByRound.get(102L).removeIf(h -> h.getScorecard() == incomplete && h.getHoleNumber() == 8);
+        stubBaseTrip(trip, List.of(tripPlayer(trip, alice, 1), tripPlayer(trip, bob, 2),
+                tripPlayer(trip, cara, 3), tripPlayer(trip, dan, 4)), List.of(plannedRound(trip, 1), plannedRound(trip, 2)));
+        when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(1L)).thenReturn(List.of(first, second));
+        List<Scorecard> firstRoundCards = List.of(scorecard(first, alice, 76, 70),
+                scorecard(first, bob, 75, 65), scorecard(first, cara, 78, 71), scorecard(first, dan, 79, 70));
+        List<Scorecard> secondRoundCards = List.of(scorecard(second, alice, 80, 72), wd, incomplete);
+        when(scorecardRepository.findByRound_Id(101L)).thenReturn(firstRoundCards);
+        when(scorecardRepository.findByRound_Id(102L)).thenReturn(secondRoundCards);
+        PrizeSchedule schedule = new PrizeSchedule();
+        schedule.setPayouts(List.of(payout(schedule, 1, "100.00")));
+        when(prizeScheduleRepository.findByTrip_IdAndGameKey(1L, "TOURNAMENT_LOW_NET")).thenReturn(Optional.of(schedule));
+        var result = service.getTournamentStandings(1L);
+        assertTrue(result.getLeaderboardFinal());
+        var winner = result.getRows().getFirst();
+        assertEquals(10L, winner.getPlayerId());
+        assertEquals(142, winner.getTotalScore());
+        assertEquals(1, winner.getPosition());
+        assertEquals(new BigDecimal("100.00"), winner.getMoney());
+        for (var row : result.getRows().subList(1, 4)) {
+            assertEquals(1, row.getCompletedRounds());
+            assertNull(row.getPosition());
+            assertNull(row.getMoney());
+            assertFalse(row.getTournamentComplete());
+        }
     }
 
     private void stubBaseTrip(Trip trip, List<TripPlayer> tripPlayers, List<TripPlannedRound> plannedRounds) {
@@ -315,6 +366,16 @@ class TournamentStandingsServiceTest {
         Scorecard scorecard = new Scorecard();
         scorecard.setRound(round);
         scorecard.setPlayer(player);
+        scorecard.setId(round.getId() * 1000 + player.getId());
+        var holes = holesByRound.computeIfAbsent(round.getId(), k -> new ArrayList<>());
+        for (int n = 1; n <= 18; n++) {
+            HoleScore hole = new HoleScore();
+            hole.setScorecard(scorecard);
+            hole.setHoleNumber(n);
+            hole.setStrokes(4);
+            hole.setNetStrokes(3);
+            holes.add(hole);
+        }
         scorecard.setGrossScore(gross);
         scorecard.setNetScore(net);
         return scorecard;

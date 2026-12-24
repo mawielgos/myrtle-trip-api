@@ -409,11 +409,13 @@ public class RoundGameScoringServiceTest {
         player.setPlayerId(playerId);
         player.setPlayerName(name);
 
-        PlayerHoleScoringData hole = new PlayerHoleScoringData();
-        hole.setHoleNumber(1);
-        hole.setGross(gross);
-        hole.setNet(net);
-        player.setHoles(List.of(hole));
+        for (int number = 1; number <= 18; number++) {
+            PlayerHoleScoringData hole = new PlayerHoleScoringData();
+            hole.setHoleNumber(number);
+            hole.setGross(gross / 18 + (number <= gross % 18 ? 1 : 0));
+            hole.setNet(net / 18 + (number <= net % 18 ? 1 : 0));
+            player.getHoles().add(hole);
+        }
         return player;
     }
 

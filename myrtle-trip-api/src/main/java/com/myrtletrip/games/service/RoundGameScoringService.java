@@ -130,6 +130,9 @@ public class RoundGameScoringService {
         RoundEventType eventType = event == null ? RoundEventType.fromLegacyRoundFormat(round.getFormat()) : event.getEventType();
         RoundScoringData data = roundScoringDataService.build(round);
         applyEventFormat(data, eventType);
+        if (eventType == RoundEventType.TEAM_MIDDLE_MAN) {
+            roundScoringDataService.addMiddleManWithdrawalPars(data);
+        }
         return new EventScoringContext(round, event, eventType, data);
     }
 

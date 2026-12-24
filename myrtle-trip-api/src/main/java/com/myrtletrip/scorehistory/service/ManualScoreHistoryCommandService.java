@@ -424,8 +424,13 @@ public class ManualScoreHistoryCommandService {
         if (request.getAdjustedGrossScore() != null && request.getAdjustedGrossScore() <= 0) {
             throw new IllegalArgumentException("Adjusted gross score must be greater than zero.");
         }
-        if (request.getHolesPlayed() != null && request.getHolesPlayed() != 9 && request.getHolesPlayed() != 18) {
-            throw new IllegalArgumentException("Holes played must be 9 or 18.");
+        if (request.getHolesPlayed() != null) {
+            if (request.getHolesPlayed() < 9 || request.getHolesPlayed() > 18) {
+                throw new IllegalArgumentException("Holes played must be between 9 and 18.");
+            }
+            if (request.getHolesPlayed() < 18 && request.getDifferential() == null) {
+                throw new IllegalArgumentException("Partial rounds require the official 18-hole differential.");
+            }
         }
         if (request.getPostingOrder() != null && request.getPostingOrder() <= 0) {
             throw new IllegalArgumentException("Posting order must be greater than zero.");

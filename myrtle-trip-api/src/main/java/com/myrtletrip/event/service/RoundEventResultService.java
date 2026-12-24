@@ -8,7 +8,6 @@ import com.myrtletrip.event.entity.RoundEvent;
 import com.myrtletrip.event.model.RoundEventType;
 import com.myrtletrip.games.dto.RoundGameResult;
 import com.myrtletrip.games.dto.TeamGameResult;
-import com.myrtletrip.games.model.PlayerHoleScoringData;
 import com.myrtletrip.games.model.PlayerScoringData;
 import com.myrtletrip.games.model.RoundScoringData;
 import com.myrtletrip.games.model.TeamScoringData;
@@ -74,6 +73,7 @@ public class RoundEventResultService {
         List<IndividualEventResult> results = new ArrayList<>();
         for (TeamScoringData team : data.getTeams()) {
             for (PlayerScoringData player : team.getPlayers()) {
+                if (player.isGhost()) continue;
                 IndividualEventResult result = buildIndividualResult(player);
                 results.add(result);
             }
@@ -95,25 +95,11 @@ public class RoundEventResultService {
     }
 
     private Integer totalGross(PlayerScoringData player) {
-        int total = 0;
-        for (PlayerHoleScoringData hole : player.getHoles()) {
-            if (hole.getGross() == null) {
-                return null;
-            }
-            total += hole.getGross();
-        }
-        return total;
+        return player.individualTotal(true);
     }
 
     private Integer totalNet(PlayerScoringData player) {
-        int total = 0;
-        for (PlayerHoleScoringData hole : player.getHoles()) {
-            if (hole.getNet() == null) {
-                return null;
-            }
-            total += hole.getNet();
-        }
-        return total;
+        return player.individualTotal(false);
     }
 
     private void sortIndividualResults(RoundEventType eventType, List<IndividualEventResult> results) {

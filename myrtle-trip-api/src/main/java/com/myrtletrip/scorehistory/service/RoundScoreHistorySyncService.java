@@ -5,6 +5,12 @@ import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.service.RoundEventCapabilityService;
 import com.myrtletrip.round.service.RoundTeeResolver;
 import com.myrtletrip.scoreentry.entity.Scorecard;
+import com.myrtletrip.scoreentry.entity.HoleScore;
+import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
+import com.myrtletrip.scoreentry.service.IndividualScoreEligibility;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Objects;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
 import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.scorehistory.entity.ScoreHistoryEntry;
@@ -24,15 +30,18 @@ public class RoundScoreHistorySyncService {
 
     private final ScoreHistoryEntryRepository scoreHistoryEntryRepository;
     private final ScorecardRepository scorecardRepository;
+    private final HoleScoreRepository holeScoreRepository;
     private final RoundTeeResolver roundTeeResolver;
     private final RoundEventCapabilityService roundEventCapabilityService;
 
     public RoundScoreHistorySyncService(ScoreHistoryEntryRepository scoreHistoryEntryRepository,
                                         ScorecardRepository scorecardRepository,
+                                        HoleScoreRepository holeScoreRepository,
                                         RoundTeeResolver roundTeeResolver,
                                         RoundEventCapabilityService roundEventCapabilityService) {
         this.scoreHistoryEntryRepository = scoreHistoryEntryRepository;
         this.scorecardRepository = scorecardRepository;
+        this.holeScoreRepository = holeScoreRepository;
         this.roundTeeResolver = roundTeeResolver;
         this.roundEventCapabilityService = roundEventCapabilityService;
     }
@@ -62,10 +71,15 @@ public class RoundScoreHistorySyncService {
             return;
         }
 
+        int holesPlayed = 18;
         if (!isActiveParticipant(scorecard)) {
-            scoreHistoryEntryRepository.findByRound_IdAndPlayer_Id(round.getId(), scorecard.getPlayer().getId())
-                    .ifPresent(scoreHistoryEntryRepository::delete);
-            return;
+            Integer last = scorecard.getWithdrawalHoleNumber();
+            if (scorecard.getParticipationStatus() != ScorecardParticipationStatus.WITHDRAWN
+                    || last == null || last < 9 || last > 18) {
+                removeHistory(scorecard);
+                return;
+            }
+            holesPlayed = last;
         }
 
         RoundTee effectiveRoundTee = roundTeeResolver.resolve(scorecard);
@@ -73,6 +87,17 @@ public class RoundScoreHistorySyncService {
             scorecard.setRoundTee(effectiveRoundTee);
         }
 
+        String partialSignature = null;
+        if (holesPlayed < 18) {
+            // The application records a withdrawal as the last completed hole, starting at hole 1.
+            // Actual scores for a full rated nine must exist; the administrator confirms validity
+            // and obtains the official WHS differential externally.
+            partialSignature = partialSignature(scorecard, effectiveRoundTee, holesPlayed);
+            if (partialSignature == null) {
+                removeHistory(scorecard);
+                return;
+            }
+        }
         validateFinalizedScorecard(scorecard);
 
         Optional<ScoreHistoryEntry> existingOpt = scoreHistoryEntryRepository
@@ -88,21 +113,56 @@ public class RoundScoreHistorySyncService {
         entry.setSlope(effectiveRoundTee.getSlope());
         entry.setGrossScore(scorecard.getGrossScore());
         entry.setAdjustedGrossScore(scorecard.getAdjustedGrossScore());
-        entry.setDifferential(calculateDifferential(
-                scorecard.getAdjustedGrossScore(),
-                entry.getCourseRating(),
-                entry.getSlope()
-        ));
+        if (partialSignature != null) {
+            // Keep a previously supplied official value only while the reviewed score/tee is unchanged.
+            if (!Objects.equals(partialSignature, entry.getPartialRoundSignature())
+                    || entry.getDifferential() == null) {
+                entry.setDifferential(null);
+                entry.setManualDifferentialRequired(true);
+            }
+        } else {
+            entry.setDifferential(calculateDifferential(scorecard.getAdjustedGrossScore(),
+                    entry.getCourseRating(), entry.getSlope()));
+            entry.setManualDifferentialRequired(false);
+        }
+        entry.setPartialRoundSignature(partialSignature);
         entry.setSourceType(SOURCE_TRIP_ROUND);
         entry.setIncludedInMyrtleCalc(true);
         // Phase 1 legacy cleanup: used_alternate_tee is retained physically until Phase 2,
         // but the application no longer derives behavior from old alternate/default tee roles.
   //      entry.setUsedAlternateTee(false);
         entry.setHandicapGroupCode(round.getTrip().getTripCode());
-        entry.setHolesPlayed(18);
-        entry.setManualDifferentialRequired(false);
+        entry.setHolesPlayed(holesPlayed);
 
         scoreHistoryEntryRepository.save(entry);
+    }
+
+    private void removeHistory(Scorecard scorecard) {
+        scoreHistoryEntryRepository.findByRound_IdAndPlayer_Id(scorecard.getRound().getId(), scorecard.getPlayer().getId())
+                .ifPresent(scoreHistoryEntryRepository::delete);
+    }
+
+    private String partialSignature(Scorecard scorecard, RoundTee tee, int count) {
+        if (tee == null || tee.getId() == null || tee.getCourseRating() == null || tee.getSlope() == null || scorecard.getGrossScore() == null
+                || scorecard.getAdjustedGrossScore() == null) return null;
+        Map<Integer, HoleScore> holes = new HashMap<>();
+        for (HoleScore hole : holeScoreRepository.findByScorecard_IdOrderByHoleNumberAsc(scorecard.getId())) {
+            if (IndividualScoreEligibility.validHole(hole.getHoleNumber())
+                    && IndividualScoreEligibility.validGross(hole.getStrokes())
+                    && hole.getAdjustedStrokes() != null) {
+                holes.put(hole.getHoleNumber(), hole);
+            }
+        }
+        StringBuilder signature = new StringBuilder().append(tee.getId()).append(':')
+                .append(tee.getCourseRating().stripTrailingZeros().toPlainString()).append(':')
+                .append(tee.getSlope()).append(':').append(count);
+        for (int n = 1; n <= count; n++) {
+            HoleScore hole = holes.get(n);
+            if (hole == null) return null;
+            signature.append('|').append(n).append(':').append(hole.getStrokes())
+                    .append(':').append(hole.getAdjustedStrokes());
+        }
+        return signature.toString();
     }
 
     private boolean isActiveParticipant(Scorecard scorecard) {

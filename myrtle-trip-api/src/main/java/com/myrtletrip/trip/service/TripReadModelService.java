@@ -127,7 +127,9 @@ public class TripReadModelService {
         response.setHasFemalePlayers(hasFemalePlayers(trip));
 
         TripReadinessResponse readiness = tripReadinessService.getTripReadiness(trip);
-        response.setUnresolvedGhinFixCount(readiness.getUnresolvedGhinFixCount());
+        long partialReviewCount = trip.getTripCode() == null ? 0L : scoreHistoryEntryRepository
+                .countByHandicapGroupCodeAndSourceTypeAndManualDifferentialRequiredTrue(trip.getTripCode(), TRIP_ROUND);
+        response.setUnresolvedGhinFixCount((readiness.getUnresolvedGhinFixCount() == null ? 0L : readiness.getUnresolvedGhinFixCount()) + partialReviewCount);
         response.setReadiness(readiness);
 
         Round currentRound = tripStatusService.findCurrentRoundEntity(tripId);

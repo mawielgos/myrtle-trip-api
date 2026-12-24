@@ -20,6 +20,8 @@ import com.myrtletrip.round.entity.RoundTeamPlayer;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
+import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
+import com.myrtletrip.scoreentry.service.IndividualScoreEligibility;
 import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
 import com.myrtletrip.standings.dto.TournamentStandingsResponse;
 import com.myrtletrip.standings.service.TournamentStandingsService;
@@ -54,6 +56,7 @@ public class TripPrizeRecalculationService {
     private final RoundGameScoringService roundGameScoringService;
     private final RoundTeamPlayerRepository roundTeamPlayerRepository;
     private final ScorecardRepository scorecardRepository;
+    private final HoleScoreRepository holeScoreRepository;
     private final TournamentStandingsService tournamentStandingsService;
     private final TripPrizeService tripPrizeService;
     private final TripPlayerPayoutStatusRepository tripPlayerPayoutStatusRepository;
@@ -66,6 +69,7 @@ public class TripPrizeRecalculationService {
                                          RoundGameScoringService roundGameScoringService,
                                          RoundTeamPlayerRepository roundTeamPlayerRepository,
                                          ScorecardRepository scorecardRepository,
+                                         HoleScoreRepository holeScoreRepository,
                                          TournamentStandingsService tournamentStandingsService,
                                          TripPrizeService tripPrizeService,
                                          TripPlayerPayoutStatusRepository tripPlayerPayoutStatusRepository,
@@ -77,6 +81,7 @@ public class TripPrizeRecalculationService {
         this.roundGameScoringService = roundGameScoringService;
         this.roundTeamPlayerRepository = roundTeamPlayerRepository;
         this.scorecardRepository = scorecardRepository;
+        this.holeScoreRepository = holeScoreRepository;
         this.tournamentStandingsService = tournamentStandingsService;
         this.tripPrizeService = tripPrizeService;
         this.tripPlayerPayoutStatusRepository = tripPlayerPayoutStatusRepository;
@@ -171,6 +176,7 @@ public class TripPrizeRecalculationService {
             PrizeUnit unit = new PrizeUnit();
             unit.rank = row.getPosition();
             unit.sourceName = row.getPlayerName();
+            unit.sourceId = row.getPlayerId();
 
             PrizeRecipient recipient = new PrizeRecipient();
             recipient.playerId = row.getPlayerId();
@@ -193,10 +199,15 @@ public class TripPrizeRecalculationService {
             return buildWinningsFromUnits(trip, schedule, round, buildIndividualRoundUnits(round, true));
         }
 
-        if (schedule.getResultScope() != null && "PLAYER".equals(schedule.getResultScope().name())) {
+        if (eventType == RoundEventType.INDIVIDUAL_LOW_NET
+                || (schedule.getResultScope() != null && "PLAYER".equals(schedule.getResultScope().name()))) {
             return buildWinningsFromUnits(trip, schedule, round, buildIndividualRoundUnits(round, false));
         }
 
+        Map<Long, Scorecard> cardsByPlayer = new HashMap<>();
+        for (Scorecard card : scorecardRepository.findByRound_Id(round.getId())) {
+            if (card.getPlayer() != null) cardsByPlayer.put(card.getPlayer().getId(), card);
+        }
         RoundGameResult result = roundGameScoringService.getRoundResult(round.getId(), eventType);
         List<PrizeUnit> units = new ArrayList<PrizeUnit>();
 
@@ -208,12 +219,17 @@ public class TripPrizeRecalculationService {
             PrizeUnit unit = new PrizeUnit();
             unit.rank = teamResult.getPlacement();
             unit.sourceName = teamResult.getTeamName();
+            unit.sourceId = teamResult.getTeamId();
 
             List<RoundTeamPlayer> teamPlayers = roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(teamResult.getTeamId());
             for (RoundTeamPlayer teamPlayer : teamPlayers) {
                 if (teamPlayer.getPlayer() == null) {
                     continue;
                 }
+                Scorecard card = cardsByPlayer.get(teamPlayer.getPlayer().getId());
+                // Team-only scrambles may have no individual card. When a card exists,
+                // exclude no-shows and before-play withdrawals, not mid-round withdrawals.
+                if (card != null && !IndividualScoreEligibility.canReceiveTeamPrize(card)) continue;
                 PrizeRecipient recipient = new PrizeRecipient();
                 recipient.playerId = teamPlayer.getPlayer().getId();
                 unit.recipients.add(recipient);
@@ -222,7 +238,7 @@ public class TripPrizeRecalculationService {
             units.add(unit);
         }
 
-        if (units.isEmpty()) {
+        if (units.isEmpty() && eventType == null) {
             units = buildIndividualRoundUnits(round, false);
         }
 
@@ -231,11 +247,13 @@ public class TripPrizeRecalculationService {
 
     private List<PrizeUnit> buildIndividualRoundUnits(Round round, boolean grossScoring) {
         List<Scorecard> scorecards = scorecardRepository.findByRound_Id(round.getId());
+        Set<Long> complete = IndividualScoreEligibility.completedCards(
+                holeScoreRepository.findByScorecard_Round_Id(round.getId()), grossScoring);
         List<Scorecard> completed = new ArrayList<Scorecard>();
 
         for (Scorecard scorecard : scorecards) {
             Integer score = grossScoring ? scorecard.getGrossScore() : scorecard.getNetScore();
-            if (scorecard.getPlayer() != null && score != null) {
+            if (score != null && IndividualScoreEligibility.qualifies(scorecard, complete)) {
                 completed.add(scorecard);
             }
         }
@@ -273,6 +291,7 @@ public class TripPrizeRecalculationService {
             PrizeUnit unit = new PrizeUnit();
             unit.rank = currentRank;
             unit.sourceName = player.getDisplayName();
+            unit.sourceId = player.getId();
 
             PrizeRecipient recipient = new PrizeRecipient();
             recipient.playerId = player.getId();
@@ -296,6 +315,7 @@ public class TripPrizeRecalculationService {
         units.sort(
                 Comparator.comparingInt((PrizeUnit unit) -> unit.rank)
                         .thenComparing(unit -> unit.sourceName != null ? unit.sourceName : "")
+                        .thenComparing(unit -> unit.sourceId)
         );
 
         Map<Integer, BigDecimal> payoutByPlace = buildPayoutByPlace(schedule);
@@ -318,12 +338,14 @@ public class TripPrizeRecalculationService {
             }
 
             if (tiedPool.signum() > 0) {
-                BigDecimal amountPerRecipient = tiedPool
-                        .divide(BigDecimal.valueOf(end - index + 1L), 2, RoundingMode.HALF_UP);
-
-                for (int unitIndex = index; unitIndex <= end; unitIndex++) {
-                    PrizeUnit unit = units.get(unitIndex);
-                    for (PrizeRecipient recipient : unit.recipients) {
+                List<PrizeUnit> tiedUnits = units.subList(index, end + 1);
+                List<List<BigDecimal>> allocations = TiePrizeAllocation.allocate(
+                        tiedPool, tiedUnits.stream().map(unit -> unit.recipients.size()).toList());
+                for (int unitIndex = 0; unitIndex < tiedUnits.size(); unitIndex++) {
+                    PrizeUnit unit = tiedUnits.get(unitIndex);
+                    unit.recipients.sort(Comparator.comparing(recipient -> recipient.playerId));
+                    for (int playerIndex = 0; playerIndex < unit.recipients.size(); playerIndex++) {
+                        PrizeRecipient recipient = unit.recipients.get(playerIndex);
                         PrizeWinning winning = new PrizeWinning();
                         winning.setTrip(trip);
                         winning.setRound(round);
@@ -332,7 +354,7 @@ public class TripPrizeRecalculationService {
                         winning.setGameName(schedule.getGameName());
                         winning.setSourceRank(unit.rank);
                         winning.setSourceName(unit.sourceName);
-                        winning.setAmount(amountPerRecipient);
+                        winning.setAmount(allocations.get(unitIndex).get(playerIndex));
 
                         winning.setPlayer(entityManager.getReference(Player.class, recipient.playerId));
 
@@ -463,6 +485,7 @@ public class TripPrizeRecalculationService {
     private static class PrizeUnit {
         private Integer rank;
         private String sourceName;
+        private Long sourceId;
         private List<PrizeRecipient> recipients = new ArrayList<PrizeRecipient>();
     }
 

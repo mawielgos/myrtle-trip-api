@@ -62,6 +62,19 @@ public class RoundUsedHoleScoreService {
 
         for (TeamScoringData team : data.getTeams()) {
             for (int holeNumber = 1; holeNumber <= 18; holeNumber++) {
+                if (eventType == RoundEventType.TEAM_MIDDLE_MAN) {
+                    List<MiddleManHoleScores.Candidate> scores = MiddleManHoleScores.sorted(team, holeNumber);
+                    if (scores.size() != 4) continue;
+                    for (MiddleManHoleScores.Candidate selected : scores.subList(1, 3)) {
+                        // A net-par substitute is a team scoring value, not a played HoleScore.
+                        if (selected.netPar()) continue;
+                        Scorecard card = scorecardByPlayerId.get(selected.player().getPlayerId());
+                        HoleScore holeScore = findHoleScoreOrThrow(card.getId(), holeNumber);
+                        holeScore.setUsedInTeamGame(Boolean.TRUE);
+                        holeScoreRepository.save(holeScore);
+                    }
+                    continue;
+                }
                 List<PlayerHolePick> picks = buildHolePicks(team, holeNumber, scorecardByPlayerId);
 
                 if (picks.isEmpty()) {
@@ -187,9 +200,6 @@ public class RoundUsedHoleScoreService {
                                                  int holeNumber,
                                                  List<PlayerHolePick> sortedByNet) {
         switch (eventType) {
-            case TEAM_MIDDLE_MAN:
-                return selectMiddleMan(sortedByNet);
-
             case TEAM_ONE_TWO_THREE:
                 return selectOneTwoThree(holeNumber, sortedByNet);
 
@@ -205,19 +215,6 @@ public class RoundUsedHoleScoreService {
             default:
                 return new ArrayList<PlayerHolePick>();
         }
-    }
-
-    private List<PlayerHolePick> selectMiddleMan(List<PlayerHolePick> sortedByNet) {
-        if (sortedByNet.size() != 4) {
-            throw new IllegalStateException(
-                    "Middle Man requires exactly 4 hole scores, found " + sortedByNet.size()
-            );
-        }
-
-        List<PlayerHolePick> selected = new ArrayList<PlayerHolePick>();
-        selected.add(sortedByNet.get(1));
-        selected.add(sortedByNet.get(2));
-        return selected;
     }
 
     private List<PlayerHolePick> selectOneTwoThree(int holeNumber, List<PlayerHolePick> sortedByNet) {

@@ -12,6 +12,8 @@ import com.myrtletrip.games.model.TeamScoringData;
 import com.myrtletrip.games.service.RoundGameScoringService;
 import com.myrtletrip.games.service.RoundScoringDataService;
 import com.myrtletrip.round.entity.Round;
+import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
+import com.myrtletrip.games.service.RoundIndividualStrokePlayResultService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -85,6 +87,39 @@ class RoundEventResultServiceTest {
                 player("Alice", 4, 4), player("Beth", 4, 4), player("Dana", null, null)));
         assertWinner(service.getRoundEventResults(10L).getSnapshotRows().getFirst(),
                 List.of("Alice", "Beth"), 72, true);
+    }
+
+    @Test
+    void withdrawnAndIncompletePlayersStayUnrankedAndGhostDoesNotAppearIndividually() {
+        var complete = player("Alice", 4, 4);
+        complete.setPlayerId(1L);
+        var ghost = player("Ghost Player", 4, 4);
+        ghost.setPlayerId(1L);
+        ghost.setGhost(true);
+        var wd = player("Withdrawn", 3, 3);
+        wd.setParticipationStatus(ScorecardParticipationStatus.WITHDRAWN);
+        var partial = player("Partial", 3, 3);
+        partial.setHoles(partial.getHoles().subList(0, 9));
+        var noShow = player("No Show", 1, 1);
+        noShow.setParticipationStatus(ScorecardParticipationStatus.NO_SHOW);
+        var players = List.of(complete, ghost, wd, partial, noShow);
+        for (RoundEventType type : List.of(RoundEventType.INDIVIDUAL_LOW_NET, RoundEventType.INDIVIDUAL_LOW_GROSS)) {
+            arrangePlayers(type, players);
+            var result = service.getRoundEventResults(10L);
+            assertWinner(result.getSnapshotRows().getFirst(), List.of("Alice"), 72, false);
+            var rows = result.getEvents().getFirst().getIndividualResults();
+            assertEquals(4, rows.size());
+            assertEquals(1L, rows.getFirst().getPlayerId());
+            assertTrue(rows.subList(1, 4).stream().allMatch(row -> row.getRank() == null));
+        }
+        var team = new TeamScoringData();
+        team.setPlayers(players);
+        var scoring = new RoundScoringData();
+        scoring.setTeams(List.of(team));
+        var legacyRows = new RoundIndividualStrokePlayResultService().createResult(scoring).getTeams();
+        assertEquals(4, legacyRows.size());
+        assertEquals("Alice", legacyRows.getFirst().getTeamName());
+        assertTrue(legacyRows.subList(1, 4).stream().allMatch(row -> row.getPlacement() == null));
     }
 
     private void arrangeTeams(RoundEventType type, List<TeamGameResult> teams) {

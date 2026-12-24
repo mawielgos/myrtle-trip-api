@@ -6,6 +6,12 @@ import com.myrtletrip.games.model.RoundScoringData;
 import com.myrtletrip.games.model.TeamHoleScoringData;
 import com.myrtletrip.games.model.TeamScoringData;
 import com.myrtletrip.round.entity.Round;
+import com.myrtletrip.round.entity.RoundTee;
+import com.myrtletrip.round.entity.RoundTeeHole;
+import com.myrtletrip.round.repository.RoundTeeHoleRepository;
+import com.myrtletrip.round.service.RoundTeeResolver;
+import com.myrtletrip.handicap.service.HoleHandicapAllocation;
+import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.round.entity.RoundGroup;
 import com.myrtletrip.round.entity.RoundGroupPlayer;
 import com.myrtletrip.round.entity.RoundTeam;
@@ -37,6 +43,8 @@ public class RoundScoringDataService {
     private final HoleScoreRepository holeScoreRepository;
     private final TeamHoleScoreRepository teamHoleScoreRepository;
     private final RoundTeamExceptionRepository roundTeamExceptionRepository;
+    private final RoundTeeResolver roundTeeResolver;
+    private final RoundTeeHoleRepository roundTeeHoleRepository;
 
     public RoundScoringDataService(RoundTeamRepository roundTeamRepository,
                                    RoundTeamPlayerRepository roundTeamPlayerRepository,
@@ -44,7 +52,9 @@ public class RoundScoringDataService {
                                    ScorecardRepository scorecardRepository,
                                    HoleScoreRepository holeScoreRepository,
                                    TeamHoleScoreRepository teamHoleScoreRepository,
-                                   RoundTeamExceptionRepository roundTeamExceptionRepository) {
+                                   RoundTeamExceptionRepository roundTeamExceptionRepository,
+                                   RoundTeeResolver roundTeeResolver,
+                                   RoundTeeHoleRepository roundTeeHoleRepository) {
         this.roundTeamRepository = roundTeamRepository;
         this.roundTeamPlayerRepository = roundTeamPlayerRepository;
         this.roundGroupRepository = roundGroupRepository;
@@ -52,6 +62,8 @@ public class RoundScoringDataService {
         this.holeScoreRepository = holeScoreRepository;
         this.teamHoleScoreRepository = teamHoleScoreRepository;
         this.roundTeamExceptionRepository = roundTeamExceptionRepository;
+        this.roundTeeResolver = roundTeeResolver;
+        this.roundTeeHoleRepository = roundTeeHoleRepository;
     }
 
     public RoundScoringData build(Round round) {
@@ -78,6 +90,44 @@ public class RoundScoringDataService {
         }
 
         throw new IllegalStateException("No teams or playing groups assigned for round " + round.getId());
+    }
+
+    /**
+     * Enrich only a Middle Man event's scoring data, using the withdrawn player's
+     * round tee snapshot rather than mutable course master or current handicap data.
+     * The real hole scores remain untouched for individual events and posting.
+     */
+    public void addMiddleManWithdrawalPars(RoundScoringData data) {
+        boolean needsPars = data.getTeams().stream()
+                .flatMap(team -> team.getPlayers().stream())
+                .anyMatch(this::isMidRoundWithdrawal);
+        if (!needsPars) return;
+
+        Map<Long, Scorecard> cards = new HashMap<>();
+        for (Scorecard card : scorecardRepository.findByRound_Id(data.getRoundId())) {
+            cards.put(card.getId(), card);
+        }
+        for (TeamScoringData team : data.getTeams()) {
+            for (PlayerScoringData player : team.getPlayers()) {
+                if (!isMidRoundWithdrawal(player)) continue;
+                Scorecard card = cards.get(player.getScorecardId());
+                if (card == null || player.getPlayingHandicap() == null) continue;
+                RoundTee tee = roundTeeResolver.resolve(card);
+                for (RoundTeeHole hole : roundTeeHoleRepository.findByRoundTee_IdOrderByHoleNumberAsc(tee.getId())) {
+                    if (hole.getHoleNumber() == null || hole.getHoleNumber() <= player.getWithdrawalHoleNumber()
+                            || hole.getHoleNumber() > 18 || hole.getPar() == null || hole.getHandicap() == null) continue;
+                    int par = hole.getPar();
+                    int gross = par + HoleHandicapAllocation.strokesReceived(player.getPlayingHandicap(), hole.getHandicap());
+                    player.getMiddleManNetPars().put(hole.getHoleNumber(), new PlayerScoringData.NetPar(par, gross));
+                }
+            }
+        }
+    }
+
+    private boolean isMidRoundWithdrawal(PlayerScoringData player) {
+        Integer lastHole = player.getWithdrawalHoleNumber();
+        return !player.isGhost() && player.getParticipationStatus() == ScorecardParticipationStatus.WITHDRAWN
+                && lastHole != null && lastHole > 0 && lastHole < 18;
     }
 
     private void buildFromRoundTeams(
@@ -158,14 +208,9 @@ public class RoundScoringDataService {
                 continue;
             }
 
-            teamData.getPlayers().add(
-                    buildPlayerScoringData(
-                            round,
-                            ghostPlayerId,
-                            "Ghost Player",
-                            scorecardByPlayerId
-                    )
-            );
+            PlayerScoringData ghost = buildPlayerScoringData(round, ghostPlayerId, "Ghost Player", scorecardByPlayerId);
+            ghost.setGhost(true);
+            teamData.getPlayers().add(ghost);
         }
     }
 
@@ -213,6 +258,8 @@ public class RoundScoringDataService {
         playerData.setPlayerId(playerId);
         playerData.setPlayerName(playerName);
         playerData.setScorecardId(scorecard.getId());
+        playerData.setParticipationStatus(scorecard.getParticipationStatus());
+        playerData.setWithdrawalHoleNumber(scorecard.getWithdrawalHoleNumber());
         playerData.setCourseHandicap(scorecard.getCourseHandicap());
         playerData.setPlayingHandicap(scorecard.getPlayingHandicap());
 

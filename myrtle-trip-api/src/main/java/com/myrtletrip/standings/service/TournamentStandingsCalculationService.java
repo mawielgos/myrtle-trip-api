@@ -7,6 +7,9 @@ import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.service.RoundEventCapabilityService;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
+import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
+import com.myrtletrip.scoreentry.service.IndividualScoreEligibility;
+import java.util.Set;
 import com.myrtletrip.standings.dto.TournamentStandingRoundResponse;
 import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
 import com.myrtletrip.standings.dto.TournamentStandingsResponse;
@@ -35,6 +38,7 @@ public class TournamentStandingsCalculationService {
     private final TripTournamentService tripTournamentService;
     private final RoundRepository roundRepository;
     private final ScorecardRepository scorecardRepository;
+    private final HoleScoreRepository holeScoreRepository;
     private final RoundEventCapabilityService roundEventCapabilityService;
 
     public TournamentStandingsCalculationService(TripRepository tripRepository,
@@ -42,12 +46,14 @@ public class TournamentStandingsCalculationService {
                                                   TripTournamentService tripTournamentService,
                                                   RoundRepository roundRepository,
                                                   ScorecardRepository scorecardRepository,
+                                                  HoleScoreRepository holeScoreRepository,
                                                   RoundEventCapabilityService roundEventCapabilityService) {
         this.tripRepository = tripRepository;
         this.tripPlayerRepository = tripPlayerRepository;
         this.tripTournamentService = tripTournamentService;
         this.roundRepository = roundRepository;
         this.scorecardRepository = scorecardRepository;
+        this.holeScoreRepository = holeScoreRepository;
         this.roundEventCapabilityService = roundEventCapabilityService;
     }
 
@@ -126,8 +132,8 @@ public class TournamentStandingsCalculationService {
                         .thenComparing(a -> a.playerName != null ? a.playerName : "")
         );
 
-        boolean leaderboardFinal = allTournamentRoundsFinalized
-                && allPlayersTournamentComplete(ranked, requiredRoundCount);
+        // A missed round disqualifies that golfer, rather than blocking the entire tournament.
+        boolean leaderboardFinal = allTournamentRoundsFinalized;
         response.setLeaderboardFinal(leaderboardFinal);
 
         List<PlayerAggregate> payoutEligibleRanked = new ArrayList<>();
@@ -147,10 +153,12 @@ public class TournamentStandingsCalculationService {
                                 Round round) {
         int roundPar = getRoundPar(round);
         List<Scorecard> scorecards = scorecardRepository.findByRound_Id(round.getId());
+        Set<Long> complete = IndividualScoreEligibility.completedCards(
+                holeScoreRepository.findByScorecard_Round_Id(round.getId()), !competitionType.isNet());
 
         for (Scorecard scorecard : scorecards) {
             Integer tournamentScore = competitionType.isNet() ? scorecard.getNetScore() : scorecard.getGrossScore();
-            if (scorecard.getPlayer() == null || tournamentScore == null) {
+            if (tournamentScore == null || !IndividualScoreEligibility.qualifies(scorecard, complete)) {
                 continue;
             }
 
@@ -222,18 +230,6 @@ public class TournamentStandingsCalculationService {
             label.append(" • ").append(round.getCourse().getName());
         }
         return label.toString();
-    }
-
-    private boolean allPlayersTournamentComplete(List<PlayerAggregate> ranked, int requiredRoundCount) {
-        if (requiredRoundCount <= 0 || ranked.isEmpty()) {
-            return false;
-        }
-        for (PlayerAggregate player : ranked) {
-            if (player.completedRounds != requiredRoundCount) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private void assignPositions(List<PlayerAggregate> ranked, int expectedRoundCount) {

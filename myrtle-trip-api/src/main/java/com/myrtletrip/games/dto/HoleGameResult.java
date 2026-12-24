@@ -1,6 +1,21 @@
 package com.myrtletrip.games.dto;
 
+import java.util.List;
+import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 public class HoleGameResult {
+
+    // Present only on Middle Man holes with a withdrawal substitute.
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private Map<Long, Integer> middleManNetPars;
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<Long> countedPlayerIds;
+
+    public Map<Long, Integer> getMiddleManNetPars() { return middleManNetPars; }
+    public void setMiddleManNetPars(Map<Long, Integer> value) { middleManNetPars = value; }
+    public List<Long> getCountedPlayerIds() { return countedPlayerIds; }
+    public void setCountedPlayerIds(List<Long> value) { countedPlayerIds = value; }
 
     private Integer holeNumber;
     private Integer grossScore;

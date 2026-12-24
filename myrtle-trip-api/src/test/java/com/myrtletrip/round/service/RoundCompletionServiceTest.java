@@ -90,6 +90,21 @@ class RoundCompletionServiceTest {
         verify(f.prizeService).recalculate(101L);
     }
 
+    @Test
+    void finalizeRoundSendsEligibleWithdrawalToHistoryReviewBeforeRefreshingFutureHandicaps() {
+        Fixture f = new Fixture();
+        Scorecard active = scorecard(f.round, 11L, ScorecardParticipationStatus.ACTIVE, null, 18);
+        Scorecard withdrawn = scorecard(f.round, 12L, ScorecardParticipationStatus.WITHDRAWN, 12, 12);
+        List<HoleScore> holes = new ArrayList<>(holeScores(active, 18));
+        holes.addAll(holeScores(withdrawn, 12));
+        f.prepare(List.of(active, withdrawn), holes);
+        f.service.finalizeRound(13L);
+        var order = inOrder(f.history, f.futureHandicaps);
+        order.verify(f.history).syncFinalizedScorecard(active);
+        order.verify(f.history).syncFinalizedScorecard(withdrawn);
+        order.verify(f.futureHandicaps).refreshAfter(f.round);
+    }
+
     private static void assertIncompleteRound(Fixture f, Scorecard incomplete) {
         IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> f.service.finalizeRound(13L));

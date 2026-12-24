@@ -20,6 +20,9 @@ import com.myrtletrip.round.entity.RoundTeamPlayer;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
+import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
+import com.myrtletrip.scoreentry.entity.HoleScore;
+import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
 import com.myrtletrip.standings.dto.TournamentStandingsResponse;
 import com.myrtletrip.standings.service.TournamentStandingsService;
@@ -114,6 +117,8 @@ class TripPrizeRecalculationServiceTest {
         List<Scorecard> cards = List.of(card(f.players[0], 80, 70), card(f.players[1], 76, 72),
                 card(f.players[2], null, null));
         when(f.cards.findByRound_Id(ROUND_ID)).thenReturn(cards);
+        when(f.holes.findByScorecard_Round_Id(ROUND_ID)).thenReturn(
+                cards.subList(0, 2).stream().flatMap(c -> playedHoles(c, 18).stream()).toList());
 
         PrizeRecalculationResponse result = f.service.recalculate(TRIP_ID);
 
@@ -123,6 +128,52 @@ class TripPrizeRecalculationServiceTest {
                 Long.valueOf(ROUND_ID).equals(w.getRoundId()) && Integer.valueOf(1).equals(w.getRoundNumber())));
         assertPlayerTotal(result, 1, 50);
         assertPlayerTotal(result, 2, 60);
+    }
+
+    @Test
+    void onlyCompletedActivePlayersWinIndividualPrizesButMidRoundWithdrawalKeepsTeamShare() {
+        Fixture f = new Fixture();
+        Round round = round(true);
+        PrizeSchedule teamSchedule = schedule(TEAM, round, 40);
+        teamSchedule.setResultScope(PrizeResultScope.TEAM);
+        f.schedules(schedule(ROUND_NET, round, 30), schedule(ROUND_GROSS, round, 50), teamSchedule);
+        Scorecard active = card(f.players[0], 90, 80);
+        Scorecard wd = card(f.players[1], 36, 30);
+        wd.setParticipationStatus(ScorecardParticipationStatus.WITHDRAWN);
+        wd.setWithdrawalHoleNumber(9);
+        Scorecard noShow = card(f.players[2], 1, 1);
+        noShow.setParticipationStatus(ScorecardParticipationStatus.NO_SHOW);
+        Scorecard preRound = card(f.players[3], 1, 1);
+        preRound.setParticipationStatus(ScorecardParticipationStatus.WITHDRAWN);
+        preRound.setWithdrawalHoleNumber(0);
+        var cards = List.of(active, wd, noShow, preRound);
+        when(f.cards.findByRound_Id(ROUND_ID)).thenReturn(cards);
+        // A stale complete set of holes is still ineligible when status is not active.
+        when(f.holes.findByScorecard_Round_Id(ROUND_ID)).thenReturn(
+                cards.stream().flatMap(c -> playedHoles(c, 18).stream()).toList());
+        RoundGameResult result = new RoundGameResult();
+        result.setTeams(List.of(team(21L, 1)));
+        when(f.games.getRoundResult(ROUND_ID, RoundEventType.TEAM_TWO_MAN_LOW_NET)).thenReturn(result);
+        when(f.teamPlayers.findByRoundTeam_IdOrderByPlayerOrderAsc(21L)).thenReturn(
+                Arrays.stream(f.players).map(TripPrizeRecalculationServiceTest::member).toList());
+        assertWinnings(f.service.recalculate(TRIP_ID), win(ROUND_NET, 1, 1, 30),
+                win(ROUND_GROSS, 1, 1, 50), win(TEAM, 1, 1, 40), win(TEAM, 2, 1, 40));
+        // An ACTIVE card with a total but fewer than 18 holes cannot win either.
+        when(f.holes.findByScorecard_Round_Id(ROUND_ID)).thenReturn(playedHoles(active, 9));
+        assertWinnings(f.service.recalculate(TRIP_ID), win(TEAM, 1, 1, 40), win(TEAM, 2, 1, 40));
+    }
+
+    @Test
+    void teamScheduleWithNoRankedTeamsDoesNotPayIndividualPlayers() {
+        Fixture f = new Fixture();
+        PrizeSchedule schedule = schedule(TEAM, round(true), 40);
+        schedule.setResultScope(PrizeResultScope.TEAM);
+        f.schedules(schedule);
+        RoundGameResult result = new RoundGameResult();
+        result.setTeams(List.of());
+        when(f.games.getRoundResult(ROUND_ID, RoundEventType.TEAM_TWO_MAN_LOW_NET)).thenReturn(result);
+        assertWinnings(f.service.recalculate(TRIP_ID));
+        verifyNoInteractions(f.holes);
     }
 
     @Test
@@ -144,6 +195,50 @@ class TripPrizeRecalculationServiceTest {
         assertWinnings(result, win(TEAM, 1, 1, 30), win(TEAM, 2, 1, 30),
                 win(TEAM, 3, 1, 30), win(TEAM, 4, 1, 30));
         assertEquals(0, result.getTotalAmount().compareTo(BigDecimal.valueOf(120)));
+    }
+
+    @Test
+    void threeFourPlayerTeamsTiedForTwoPaidPlacesDistributeExactlyFiveHundredDollars() {
+        Fixture f = new Fixture(12);
+        String middleMan = TripPrizeService.buildRoundEventGameKey(1, RoundEventType.TEAM_MIDDLE_MAN);
+        PrizeSchedule teamSchedule = schedule(middleMan, round(true), 75, 50);
+        teamSchedule.setResultScope(PrizeResultScope.TEAM);
+        f.schedules(teamSchedule);
+        RoundGameResult game = new RoundGameResult();
+        game.setTeams(List.of(team(23L, 1), team(21L, 1), team(22L, 1)));
+        when(f.games.getRoundResult(ROUND_ID, RoundEventType.TEAM_MIDDLE_MAN)).thenReturn(game);
+        for (int i = 0; i < 3; i++) {
+            List<RoundTeamPlayer> members = new ArrayList<>();
+            for (int j = 3; j >= 0; j--) members.add(member(f.players[i * 4 + j]));
+            when(f.teamPlayers.findByRoundTeam_IdOrderByPlayerOrderAsc(21L + i)).thenReturn(members);
+        }
+
+        var first = f.service.recalculate(TRIP_ID).getWinnings();
+        assertEquals(12, first.size());
+        assertEquals(new BigDecimal("500.00"), first.stream()
+                .map(PrizeWinningResponse::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        assertEquals(8, first.stream().filter(w -> w.getAmount().equals(new BigDecimal("41.67"))).count());
+        assertEquals(4, first.stream().filter(w -> w.getAmount().equals(new BigDecimal("41.66"))).count());
+        var byTeam = first.stream().collect(Collectors.groupingBy(PrizeWinningResponse::getSourceName,
+                Collectors.reducing(BigDecimal.ZERO, PrizeWinningResponse::getAmount, BigDecimal::add)));
+        assertEquals(new BigDecimal("166.67"), byTeam.get("Team 21"));
+        assertEquals(new BigDecimal("166.67"), byTeam.get("Team 22"));
+        assertEquals(new BigDecimal("166.66"), byTeam.get("Team 23"));
+        game.setTeams(List.of(team(22L, 1), team(23L, 1), team(21L, 1)));
+        var second = f.service.recalculate(TRIP_ID).getWinnings();
+        assertEquals(first.stream().collect(Collectors.toMap(PrizeWinningResponse::getPlayerId, PrizeWinningResponse::getAmount)),
+                second.stream().collect(Collectors.toMap(PrizeWinningResponse::getPlayerId, PrizeWinningResponse::getAmount)));
+    }
+
+    @Test
+    void tiedIndividualPlayersSplitOneHundredDollarsWithoutLosingACent() {
+        Fixture f = new Fixture();
+        f.schedules(schedule(NET, null, 100));
+        f.standings("LOW_NET", true, row(3, 1), row(2, 1), row(1, 1), row(4, 4));
+        var rows = f.service.recalculate(TRIP_ID).getWinnings();
+        assertEquals(3, rows.size());
+        assertEquals(List.of(new BigDecimal("33.34"), new BigDecimal("33.33"), new BigDecimal("33.33")),
+                rows.stream().map(PrizeWinningResponse::getAmount).toList());
     }
 
     @Test
@@ -274,9 +369,21 @@ class TripPrizeRecalculationServiceTest {
     private static Scorecard card(Player player, Integer gross, Integer net) {
         Scorecard card = new Scorecard();
         card.setPlayer(player);
+        card.setId(player.getId());
         card.setGrossScore(gross);
         card.setNetScore(net);
         return card;
+    }
+
+    private static List<HoleScore> playedHoles(Scorecard card, int count) {
+        return java.util.stream.IntStream.rangeClosed(1, count).mapToObj(n -> {
+            HoleScore hole = new HoleScore();
+            hole.setScorecard(card);
+            hole.setHoleNumber(n);
+            hole.setStrokes(4);
+            hole.setNetStrokes(3);
+            return hole;
+        }).toList();
     }
 
     private static TeamGameResult team(long id, int rank) {
@@ -311,16 +418,22 @@ class TripPrizeRecalculationServiceTest {
         private final RoundGameScoringService games = mock(RoundGameScoringService.class);
         private final RoundTeamPlayerRepository teamPlayers = mock(RoundTeamPlayerRepository.class);
         private final ScorecardRepository cards = mock(ScorecardRepository.class);
+        private final HoleScoreRepository holes = mock(HoleScoreRepository.class);
         private final TournamentStandingsService standings = mock(TournamentStandingsService.class);
         private final TripPrizeService prizes = mock(TripPrizeService.class);
         private final TripPlayerPayoutStatusRepository payoutStatuses = mock(TripPlayerPayoutStatusRepository.class);
         private final EntityManager entityManager = mock(EntityManager.class);
-        private final Player[] players = new Player[4];
+        private final Player[] players;
         private final TripPrizeRecalculationService service = new TripPrizeRecalculationService(
-                trips, scheduleRepository, winnings, games, teamPlayers, cards, standings, prizes,
+                trips, scheduleRepository, winnings, games, teamPlayers, cards, holes, standings, prizes,
                 payoutStatuses, entityManager, new TripEditingGuardService(trips));
 
         private Fixture() {
+            this(4);
+        }
+
+        private Fixture(int playerCount) {
+            players = new Player[playerCount];
             when(trip.getId()).thenReturn(TRIP_ID);
             when(trips.findById(TRIP_ID)).thenReturn(Optional.of(trip));
             when(payoutStatuses.findByTrip_Id(TRIP_ID)).thenReturn(List.of());

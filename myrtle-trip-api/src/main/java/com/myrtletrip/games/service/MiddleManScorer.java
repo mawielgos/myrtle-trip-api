@@ -1,6 +1,9 @@
 package com.myrtletrip.games.service;
 
 import com.myrtletrip.games.dto.RoundGameResult;
+import com.myrtletrip.games.dto.HoleGameResult;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import com.myrtletrip.games.dto.TeamGameResult;
 import com.myrtletrip.games.model.RoundScoringData;
 import com.myrtletrip.games.model.TeamScoringData;
@@ -27,17 +30,23 @@ public class MiddleManScorer extends AbstractTeamGameScorer {
             TeamGameResult teamResult = findTeamResult(result, team.getTeamId());
 
             for (int holeNumber = 1; holeNumber <= 18; holeNumber++) {
-                List<Integer> grosses = sortedHoleGrosses(team, holeNumber);
-                List<Integer> nets = sortedHoleNets(team, holeNumber);
+                List<MiddleManHoleScores.Candidate> scores = MiddleManHoleScores.sorted(team, holeNumber);
+                if (scores.size() != 4) continue;
 
-                if (!hasEnoughScores(grosses, 4) || !hasEnoughScores(nets, 4)) {
-                    continue;
-                }
-
+                List<Integer> grosses = scores.stream().map(MiddleManHoleScores.Candidate::gross).sorted().toList();
                 int holeGross = grosses.get(1) + grosses.get(2);
-                int holeNet = nets.get(1) + nets.get(2);
+                int holeNet = scores.get(1).net() + scores.get(2).net();
 
-                addHoleResult(teamResult, holeNumber, holeGross, holeNet, 0);
+                HoleGameResult holeResult = addHoleResult(teamResult, holeNumber, holeGross, holeNet, 0);
+                Map<Long, Integer> netPars = new LinkedHashMap<>();
+                for (MiddleManHoleScores.Candidate score : scores) {
+                    if (score.netPar()) netPars.put(score.player().getPlayerId(), score.net());
+                }
+                if (!netPars.isEmpty()) {
+                    holeResult.setMiddleManNetPars(netPars);
+                    holeResult.setCountedPlayerIds(List.of(scores.get(1).player().getPlayerId(),
+                            scores.get(2).player().getPlayerId()));
+                }
             }
         }
 
