@@ -55,6 +55,12 @@ public class RoundTeeProvisioningService {
         if (round == null || round.getId() == null) {
             throw new IllegalArgumentException("Round is required before creating round tee options.");
         }
+        // A finalized round's tee options represent the course at the time of play.
+        // Read-model requests must not introduce a newly created or rerated Course Master tee
+        // into a historical round. Authorized tee corrections can select an existing snapshot.
+        if (Boolean.TRUE.equals(round.getFinalized())) {
+            return loadExistingByCourseTee(round.getId());
+        }
         if (round.getCourse() == null || round.getCourse().getId() == null) {
             throw new IllegalStateException("Round " + round.getId() + " does not have a course.");
         }
@@ -116,6 +122,12 @@ public class RoundTeeProvisioningService {
     public void refreshRoundTeeSnapshotsFromCourseMaster(Round round) {
         if (round == null || round.getId() == null) {
             throw new IllegalArgumentException("Round is required before refreshing round tee snapshots.");
+        }
+
+        // Never overwrite the captured rating, slope, par or names of a finalized round.
+        // An index refresh during a correction is not a Course Master refresh.
+        if (Boolean.TRUE.equals(round.getFinalized())) {
+            return;
         }
 
         List<RoundTee> roundTees = roundTeeRepository.findByRound_IdOrderByTeeNameAsc(round.getId());

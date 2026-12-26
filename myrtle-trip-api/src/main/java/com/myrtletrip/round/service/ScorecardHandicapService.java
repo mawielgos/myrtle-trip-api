@@ -125,15 +125,23 @@ public class ScorecardHandicapService {
 
     private void refreshRoundHandicapsInternal(Long roundId, boolean allowFinalized) {
         List<Scorecard> scorecards = scorecardRepository.findByRound_IdOrderByIdAsc(roundId);
-        if (!scorecards.isEmpty()) {
-            roundTeeProvisioningService.refreshRoundTeeSnapshotsFromCourseMaster(scorecards.get(0).getRound());
+        if (scorecards.isEmpty()) {
+            return;
+        }
+
+        Round round = scorecards.get(0).getRound();
+        boolean finalized = Boolean.TRUE.equals(round.getFinalized());
+        if (finalized && !allowFinalized) {
+            throw new IllegalStateException("Cannot refresh handicaps after round is finalized");
+        }
+        // Correction refreshes use the existing historical tee snapshots, including
+        // downstream finalized rounds affected by an earlier corrected differential.
+        // Preserve the existing Course Master refresh behavior for open rounds.
+        if (!finalized) {
+            roundTeeProvisioningService.refreshRoundTeeSnapshotsFromCourseMaster(round);
         }
 
         for (Scorecard scorecard : scorecards) {
-            if (!allowFinalized && Boolean.TRUE.equals(scorecard.getRound().getFinalized())) {
-                throw new IllegalStateException("Cannot refresh handicaps after round is finalized");
-            }
-
             if (scorecard.getRoundTee() == null) {
                 scorecard.setRoundTee(scorecard.getRound().getDefaultRoundTee());
             }
