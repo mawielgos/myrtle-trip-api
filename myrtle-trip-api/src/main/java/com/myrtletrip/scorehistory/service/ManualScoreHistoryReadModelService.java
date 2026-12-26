@@ -132,6 +132,7 @@ public class ManualScoreHistoryReadModelService {
         response.setIncludedInMyrtleCalc(entry.getIncludedInMyrtleCalc());
         response.setHolesPlayed(entry.getHolesPlayed());
         response.setPostingOrder(entry.getPostingOrder());
+        response.setScoreType(entry.getScoreType());
 
         return response;
     }

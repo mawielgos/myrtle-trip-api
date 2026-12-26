@@ -18,6 +18,10 @@ public class ManualScoreHistoryEntryResponse {
     private Boolean includedInMyrtleCalc;
     private Integer holesPlayed;
     private Integer postingOrder;
+    private String scoreType;
+
+    public String getScoreType() { return scoreType; }
+    public void setScoreType(String scoreType) { this.scoreType = scoreType; }
 
     public Long getScoreHistoryEntryId() { return scoreHistoryEntryId; }
     public void setScoreHistoryEntryId(Long scoreHistoryEntryId) { this.scoreHistoryEntryId = scoreHistoryEntryId; }

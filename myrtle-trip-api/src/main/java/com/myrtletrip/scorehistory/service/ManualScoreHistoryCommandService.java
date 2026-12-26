@@ -4,6 +4,7 @@ import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.player.repository.PlayerRepository;
 import com.myrtletrip.scorehistory.dto.ManualScoreHistoryEntryResponse;
 import com.myrtletrip.scorehistory.dto.SaveManualScoreHistoryEntryRequest;
+import com.myrtletrip.scorehistory.dto.ReplaceGhinScoreHistoryRequest;
 import com.myrtletrip.scorehistory.entity.ScoreHistoryEntry;
 import com.myrtletrip.scorehistory.repository.ScoreHistoryEntryRepository;
 import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
@@ -12,6 +13,7 @@ import com.myrtletrip.scoreentry.repository.TeamHoleScoreRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
 import com.myrtletrip.trip.entity.Trip;
 import com.myrtletrip.trip.entity.TripPlayer;
+import com.myrtletrip.trip.entity.TripStatus;
 import com.myrtletrip.trip.repository.TripPlayerRepository;
 import com.myrtletrip.trip.repository.TripRepository;
 import org.springframework.stereotype.Service;
@@ -115,6 +117,68 @@ public class ManualScoreHistoryCommandService {
         return responses;
     }
 
+    @Transactional
+    public List<ManualScoreHistoryEntryResponse> replaceGhinHistory(Long tripId, Long playerId,
+                                                                    ReplaceGhinScoreHistoryRequest replacement) {
+        Trip trip = tripRepository.findByIdForUpdate(tripId)
+                .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
+        if (TripStatus.COMPLETE.equals(trip.getStatus()) || Boolean.TRUE.equals(trip.getArchived())) {
+            throw new IllegalStateException("GHIN history is locked for completed or archived events.");
+        }
+        assertTripSetupEditable(trip);
+        if (trip.getTripCode() == null || trip.getTripCode().isBlank()) {
+            throw new IllegalArgumentException("Event code is required before importing GHIN history.");
+        }
+        if (replacement == null || replacement.expectedEntryIds() == null
+                || replacement.entries() == null || replacement.entries().isEmpty()
+                || replacement.entries().size() > MAX_MANUAL_SCORES_PER_PLAYER) {
+            throw new IllegalArgumentException("A GHIN preview must contain between 1 and 20 rows and the existing entry IDs.");
+        }
+
+        Player player = resolveTripPlayer(trip, playerId);
+        // Validate every new row before removing any existing entries. Do not
+        // allow a pasted revision snapshot to include another golfer's scores.
+        for (SaveManualScoreHistoryEntryRequest row : replacement.entries()) {
+            validateRequest(row);
+            if (!playerId.equals(row.getPlayerId())) {
+                throw new IllegalArgumentException("All GHIN rows must belong to the selected golfer.");
+            }
+            if (row.getDifferential() == null) {
+                throw new IllegalArgumentException("Every GHIN row requires the posted differential.");
+            }
+            if (row.getScoreType() == null || !row.getScoreType().matches("[HACNPE]{1,6}")) {
+                throw new IllegalArgumentException("Invalid GHIN score type.");
+            }
+            if (row.getHolesPlayed() == null
+                    || (row.getScoreType().contains("N") && row.getHolesPlayed() != 9)) {
+                throw new IllegalArgumentException("GHIN nine-hole scores must have nine holes.");
+            }
+            if (row.getCourseName() != null && row.getCourseName().trim().length() > 150) {
+                throw new IllegalArgumentException("GHIN course name exceeds 150 characters.");
+            }
+        }
+
+        List<ScoreHistoryEntry> existing = scoreHistoryEntryRepository
+                .findByPlayer_IdAndHandicapGroupCodeAndSourceTypeOrderByPostingOrderAscIdAsc(
+                        playerId, trip.getTripCode(), SOURCE_TYPE_GHIN_FROZEN);
+        List<Long> actualIds = existing.stream().map(ScoreHistoryEntry::getId).sorted().toList();
+        List<Long> expectedIds = replacement.expectedEntryIds();
+        if (expectedIds.stream().anyMatch(java.util.Objects::isNull)
+                || !actualIds.equals(expectedIds.stream().sorted().toList())) {
+            throw new IllegalStateException("Existing GHIN history has changed. Refresh and review before replacing it.");
+        }
+
+        // The deletion and all new rows are committed as one transaction.
+        scoreHistoryEntryRepository.deleteAll(existing);
+        scoreHistoryEntryRepository.flush();
+        List<ManualScoreHistoryEntryResponse> saved = new ArrayList<>();
+        int order = 1;
+        for (SaveManualScoreHistoryEntryRequest row : replacement.entries()) {
+            saved.add(toResponse(createEntryForTrip(trip, row, player, order++)));
+        }
+        return saved;
+    }
+
     private ScoreHistoryEntry createEntryForTrip(Trip trip,
                                                  SaveManualScoreHistoryEntryRequest request,
                                                  Player player,
@@ -145,7 +209,7 @@ public class ManualScoreHistoryCommandService {
         entry.setIncludedInMyrtleCalc(request.getIncludedInMyrtleCalc() == null ? Boolean.TRUE : request.getIncludedInMyrtleCalc());
         entry.setHandicapGroupCode(trip.getTripCode());
         entry.setPostingOrder(postingOrder);
-        entry.setScoreType("A");
+        entry.setScoreType(request.getScoreType() == null ? "A" : request.getScoreType());
         entry.setHolesPlayed(request.getHolesPlayed() == null ? 18 : request.getHolesPlayed());
         entry.setManualDifferentialRequired(Boolean.FALSE);
 
@@ -481,6 +545,7 @@ public class ManualScoreHistoryCommandService {
         response.setIncludedInMyrtleCalc(entry.getIncludedInMyrtleCalc());
         response.setHolesPlayed(entry.getHolesPlayed());
         response.setPostingOrder(entry.getPostingOrder());
+        response.setScoreType(entry.getScoreType());
 
         return response;
     }

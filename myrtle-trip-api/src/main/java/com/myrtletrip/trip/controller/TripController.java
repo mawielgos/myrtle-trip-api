@@ -15,6 +15,7 @@ import com.myrtletrip.trip.dto.TripSetupRequest;
 import com.myrtletrip.scorehistory.dto.DbScoreHistoryImportCandidateResponse;
 import com.myrtletrip.scorehistory.dto.ManualScoreHistoryEntryResponse;
 import com.myrtletrip.scorehistory.dto.SaveManualScoreHistoryEntryRequest;
+import com.myrtletrip.scorehistory.dto.ReplaceGhinScoreHistoryRequest;
 import com.myrtletrip.scorehistory.service.ManualScoreHistoryService;
 import com.myrtletrip.standings.dto.TournamentStandingsResponse;
 import com.myrtletrip.standings.service.TournamentStandingsService;
@@ -216,6 +217,13 @@ public class TripController {
     public List<ManualScoreHistoryEntryResponse> createManualScoreHistoryBulk(@PathVariable Long tripId,
                                                                               @RequestBody List<SaveManualScoreHistoryEntryRequest> requests) {
         return manualScoreHistoryService.createManualEntries(tripId, requests);
+    }
+
+    @PutMapping("/{tripId}/manual-score-history/ghin-paste/{playerId}")
+    public List<ManualScoreHistoryEntryResponse> replaceGhinHistory(@PathVariable Long tripId,
+                                                                   @PathVariable Long playerId,
+                                                                   @RequestBody ReplaceGhinScoreHistoryRequest request) {
+        return manualScoreHistoryService.replaceGhinHistory(tripId, playerId, request);
     }
 
     @PutMapping("/{tripId}/manual-score-history/{scoreHistoryEntryId}")

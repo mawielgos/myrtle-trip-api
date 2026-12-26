@@ -16,6 +16,10 @@ public class SaveManualScoreHistoryEntryRequest {
     private Boolean includedInMyrtleCalc;
     private Integer holesPlayed;
     private Integer postingOrder;
+    private String scoreType;
+
+    public String getScoreType() { return scoreType; }
+    public void setScoreType(String scoreType) { this.scoreType = scoreType; }
 
     public Long getPlayerId() { return playerId; }
     public void setPlayerId(Long playerId) { this.playerId = playerId; }
