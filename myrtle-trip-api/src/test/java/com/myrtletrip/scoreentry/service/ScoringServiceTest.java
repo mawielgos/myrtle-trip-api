@@ -164,6 +164,44 @@ class ScoringServiceTest {
     }
 
     @Test
+    void womensScoreUsesSavedWomensHoleParAndStrokeIndex() {
+        Round round = mock(Round.class);
+        when(round.getFinalized()).thenReturn(false);
+        RoundTee tee = mock(RoundTee.class);
+        when(tee.getId()).thenReturn(88L);
+        when(tee.getWomenCourseRating()).thenReturn(new java.math.BigDecimal("76"));
+        when(tee.getWomenSlope()).thenReturn(113);
+        when(tee.getWomenParTotal()).thenReturn(73);
+        Player golfer = player(5L, "Carol");
+        golfer.setGender("F");
+        Scorecard card = scorecard(30L, round, golfer);
+        card.setCourseHandicap(13);
+        card.setPlayingHandicap(13);
+        card.setRoundTee(tee);
+        List<RoundTeeHole> snapshots = roundTeeHoles();
+        List<HoleScore> scores = new ArrayList<>();
+        for (int n = 1; n <= 18; n++) {
+            RoundTeeHole snapshot = snapshots.get(n - 1);
+            snapshot.setWomenPar(n == 18 ? 5 : 4);
+            snapshot.setWomenHandicap(19 - n);
+            scores.add(hole(card, n, n == 1 || n == 18 ? 9 : 5));
+        }
+        when(scorecardRepo.findById(30L)).thenReturn(Optional.of(card));
+        when(roundTeeResolver.resolve(card)).thenReturn(tee);
+        when(roundTeeHoleRepository.findByRoundTee_IdOrderByHoleNumberAsc(88L)).thenReturn(snapshots);
+        when(holeRepo.findByScorecard_IdOrderByHoleNumberAsc(30L)).thenReturn(scores);
+        when(roundEventCapabilityService.isScrambleRound(round)).thenReturn(false);
+        service.recalculate(30L);
+        assertEquals(98, card.getGrossScore());
+        assertEquals(85, card.getNetScore());
+        assertEquals(94, card.getAdjustedGrossScore());
+        assertEquals(9, scores.getFirst().getNetStrokes());
+        assertEquals(6, scores.getFirst().getAdjustedStrokes());
+        assertEquals(8, scores.getLast().getNetStrokes());
+        assertEquals(8, scores.getLast().getAdjustedStrokes());
+    }
+
+    @Test
     void getScorecardMapsScorecardAndHoleDetails() {
         Round round = mock(Round.class);
         when(round.getId()).thenReturn(41L);

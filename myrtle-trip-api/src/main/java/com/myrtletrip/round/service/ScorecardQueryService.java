@@ -81,8 +81,11 @@ public class ScorecardQueryService {
             for (RoundTeeHole roundTeeHole : roundTeeHoles) {
                 ScorecardHoleResponse hole = new ScorecardHoleResponse();
                 hole.setHoleNumber(roundTeeHole.getHoleNumber());
-                hole.setPar(roundTeeHole.getPar());
-                hole.setHandicap(roundTeeHole.getHandicap());
+                String gender = scorecard.getPlayer().getGender();
+                // Legacy detail remains readable without creating an invented women's snapshot.
+                boolean legacy = effectiveRoundTee.getSnapshotGender() == null;
+                hole.setPar(legacy ? roundTeeHole.getPar() : RoundTeeSnapshot.holePar(roundTeeHole, gender));
+                hole.setHandicap(legacy ? roundTeeHole.getHandicap() : RoundTeeSnapshot.strokeIndex(roundTeeHole, gender));
 
                 HoleScore holeScore = holeScoreByNumber.get(roundTeeHole.getHoleNumber());
                 hole.setStrokes(holeScore != null ? holeScore.getStrokes() : null);

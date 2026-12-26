@@ -130,6 +130,10 @@ public class RoundSetupService {
             Scorecard scorecard = new Scorecard();
             scorecard.setRound(round);
             scorecard.setPlayer(player);
+            if (!RoundTeeSnapshot.eligible(defaultRoundTee, player.getGender())) {
+                throw new IllegalStateException("Default tee is not rated for " + player.getDisplayName()
+                        + ". Use planned round setup to select gender-specific default tees.");
+            }
             scorecard.setRoundTee(defaultRoundTee);
             scorecard.setParticipationStatus(tripPlayer.getParticipationStatus());
 
@@ -187,51 +191,20 @@ public class RoundSetupService {
         roundTee.setTeeRole(role);
         roundTee.setCourseName(round.getCourse().getName());
         roundTee.setTeeName(sourceCourseTee.getTeeName());
-        applySnapshotValues(roundTee, sourceCourseTee);
-        roundTee = roundTeeRepository.save(roundTee);
-
         List<CourseHole> sourceHoles = courseHoleRepository.findByCourseTee_IdOrderByHoleNumberAsc(sourceCourseTee.getId());
         if (sourceHoles.size() != 18) {
             throw new IllegalStateException("Course tee " + sourceCourseTee.getId() + " (" + sourceCourseTee.getTeeName() + ") has " + sourceHoles.size() + " holes configured. Open Course Master and enter all 18 holes before starting the round.");
         }
 
+        RoundTeeSnapshot.captureRatings(roundTee, sourceCourseTee, sourceHoles);
+        roundTee = roundTeeRepository.save(roundTee);
         for (CourseHole sourceHole : sourceHoles) {
             RoundTeeHole roundTeeHole = new RoundTeeHole();
-            roundTeeHole.setRoundTee(roundTee);
-            roundTeeHole.setHoleNumber(sourceHole.getHoleNumber());
-            roundTeeHole.setPar(sourceHole.getPar());
-            roundTeeHole.setHandicap(sourceHole.getHandicap());
-            roundTeeHole.setYardage(sourceHole.getYardage());
+            RoundTeeSnapshot.captureHole(roundTeeHole, roundTee, sourceHole);
             roundTeeHoleRepository.save(roundTeeHole);
         }
 
         return roundTee;
-    }
-
-    private void applySnapshotValues(RoundTee roundTee, CourseTee sourceCourseTee) {
-        if (roundTee == null || sourceCourseTee == null) {
-            return;
-        }
-
-        // Prefer men's values when present. If this is a women-only tee, the men's
-        // rating/slope are intentionally blank, so freeze the women's values instead.
-        if (sourceCourseTee.getCourseRating() != null && sourceCourseTee.getSlope() != null && sourceCourseTee.getParTotal() != null) {
-            roundTee.setCourseRating(sourceCourseTee.getCourseRating());
-            roundTee.setSlope(sourceCourseTee.getSlope());
-            roundTee.setParTotal(sourceCourseTee.getParTotal());
-            return;
-        }
-
-        if (sourceCourseTee.getWomenCourseRating() != null && sourceCourseTee.getWomenSlope() != null && sourceCourseTee.getWomenParTotal() != null) {
-            roundTee.setCourseRating(sourceCourseTee.getWomenCourseRating());
-            roundTee.setSlope(sourceCourseTee.getWomenSlope());
-            roundTee.setParTotal(sourceCourseTee.getWomenParTotal());
-            return;
-        }
-
-        throw new IllegalStateException("Course tee " + sourceCourseTee.getId() + " ("
-                + sourceCourseTee.getTeeName()
-                + ") is missing rating/slope/par values for both men and women. Open Course Master and complete the tee rating before starting the round.");
     }
 
     private int normalizeHandicapPercent(Integer handicapPercent) {

@@ -2,11 +2,11 @@ package com.myrtletrip.strokes.service;
 
 import com.myrtletrip.handicap.service.CourseHandicapService;
 import com.myrtletrip.handicap.service.TripHandicapService;
-import com.myrtletrip.course.entity.CourseTee;
 import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.entity.RoundTeeHole;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeeHoleRepository;
 import com.myrtletrip.round.repository.RoundTeeRepository;
@@ -165,7 +165,10 @@ public class StrokesPerDayReadModelService {
         dto.setTripIndex(tripIndex);
 
         RoundTee defaultTee = round.getDefaultRoundTee();
-        dto.setStandardCourseHandicap(courseHandicapService.calculateCourseHandicap(tripIndex, defaultTee));
+        String playerGender = player == null ? "M" : normalizeGender(player.getGender());
+        dto.setStandardCourseHandicap(RoundTeeSnapshot.female(playerGender)
+                ? courseHandicapService.calculateCourseHandicap(tripIndex, defaultTee, playerGender)
+                : courseHandicapService.calculateCourseHandicap(tripIndex, defaultTee));
         dto.setAlternateCourseHandicap(null);
         dto.setStandardTeeSelected(false);
         dto.setAlternateTeeSelected(false);
@@ -179,8 +182,6 @@ public class StrokesPerDayReadModelService {
         if (scorecard != null && scorecard.getRoundTee() != null) {
             selectedTee = scorecard.getRoundTee();
         }
-
-        String playerGender = player == null ? "M" : normalizeGender(player.getGender());
 
         if (selectedTee != null) {
             dto.setSelectedRoundTeeId(selectedTee.getId());
@@ -285,47 +286,19 @@ public class StrokesPerDayReadModelService {
     }
 
     private boolean isEligibleForGender(RoundTee roundTee, String gender) {
-        if (roundTee == null) {
-            return false;
-        }
-        CourseTee sourceTee = roundTee.getSourceCourseTee();
-        if (sourceTee == null) {
-            return roundTee.getCourseRating() != null && roundTee.getSlope() != null && roundTee.getParTotal() != null;
-        }
-        return sourceTee.isEligibleForGender(gender);
+        return RoundTeeSnapshot.eligible(roundTee, gender);
     }
 
     private BigDecimal resolveCourseRatingForGender(RoundTee roundTee, String gender) {
-        if (roundTee == null) {
-            return null;
-        }
-        CourseTee sourceTee = roundTee.getSourceCourseTee();
-        if (sourceTee != null) {
-            return sourceTee.getRatingForGender(gender);
-        }
-        return roundTee.getCourseRating();
+        return RoundTeeSnapshot.rating(roundTee, gender);
     }
 
     private Integer resolveSlopeForGender(RoundTee roundTee, String gender) {
-        if (roundTee == null) {
-            return null;
-        }
-        CourseTee sourceTee = roundTee.getSourceCourseTee();
-        if (sourceTee != null) {
-            return sourceTee.getSlopeForGender(gender);
-        }
-        return roundTee.getSlope();
+        return RoundTeeSnapshot.slope(roundTee, gender);
     }
 
     private Integer resolveParForGender(RoundTee roundTee, String gender) {
-        if (roundTee == null) {
-            return null;
-        }
-        CourseTee sourceTee = roundTee.getSourceCourseTee();
-        if (sourceTee != null) {
-            return sourceTee.getParForGender(gender);
-        }
-        return roundTee.getParTotal();
+        return RoundTeeSnapshot.par(roundTee, gender);
     }
 
     private Integer calculateCourseHandicap(BigDecimal handicapIndex,

@@ -92,7 +92,7 @@ public class RoundTeeProvisioningService {
             }
 
             List<CourseHole> sourceHoles = resolveSourceHoles(courseTee);
-            if (sourceHoles.size() != 18 || !hasCompleteHoleDataForGender(sourceHoles, teeGenderContext)) {
+            if (!activePlayerGenders.stream().anyMatch(gender -> RoundTeeSnapshot.complete(courseTee, sourceHoles, gender))) {
                 // Do not let one partially-configured tee block round setup.
                 // It simply will not be offered as a player tee option until its hole detail is complete
                 // for at least one gender that is actually present on this trip.
@@ -103,7 +103,7 @@ public class RoundTeeProvisioningService {
                     ? RoundTeeRole.DEFAULT
                     : RoundTeeRole.PLAYER_OPTION;
 
-            RoundTee created = createRoundTee(round, courseTee, role, sourceHoles, teeGenderContext);
+            RoundTee created = createRoundTee(round, courseTee, role, sourceHoles);
             byCourseTeeId.put(courseTee.getId(), created);
         }
 
@@ -131,6 +131,7 @@ public class RoundTeeProvisioningService {
         }
 
         List<RoundTee> roundTees = roundTeeRepository.findByRound_IdOrderByTeeNameAsc(round.getId());
+        boolean hasWomen = resolveActivePlayerGenders(round).contains("F");
         for (RoundTee roundTee : roundTees) {
             if (roundTee == null || roundTee.getSourceCourseTee() == null) {
                 continue;
@@ -147,10 +148,34 @@ public class RoundTeeProvisioningService {
             } else if (round.getCourse() != null && round.getCourse().getName() != null) {
                 roundTee.setCourseName(round.getCourse().getName());
             }
-            String teeGenderContext = currentSourceTee.isEligibleForGender("M") ? "M" : "F";
-            roundTee.setCourseRating(currentSourceTee.getRatingForGender(teeGenderContext));
-            roundTee.setSlope(currentSourceTee.getSlopeForGender(teeGenderContext));
-            roundTee.setParTotal(currentSourceTee.getParForGender(teeGenderContext));
+            if (roundTee.getSnapshotGender() != null || hasWomen) {
+                List<CourseHole> sourceHoles = resolveSourceHoles(currentSourceTee);
+                List<RoundTeeHole> storedHoles = roundTeeHoleRepository.findByRoundTee_IdOrderByHoleNumberAsc(roundTee.getId());
+                Map<Integer, RoundTeeHole> byNumber = new HashMap<>();
+                for (RoundTeeHole hole : storedHoles) byNumber.put(hole.getHoleNumber(), hole);
+                if (byNumber.size() != 18 || sourceHoles.size() != 18
+                        || sourceHoles.stream().anyMatch(hole -> !byNumber.containsKey(hole.getHoleNumber()))) {
+                    throw new IllegalStateException("Cannot refresh incomplete round tee " + roundTee.getTeeName());
+                }
+                // Do not remove a captured gender just because Course Master was changed.
+                if ((RoundTeeSnapshot.eligible(roundTee, "M") && roundTee.getSnapshotGender() != null
+                        && !RoundTeeSnapshot.complete(currentSourceTee, sourceHoles, "M"))
+                        || (RoundTeeSnapshot.eligible(roundTee, "F")
+                        && !RoundTeeSnapshot.complete(currentSourceTee, sourceHoles, "F"))) {
+                    throw new IllegalStateException("Cannot refresh tee " + roundTee.getTeeName()
+                            + ": a previously captured gender no longer has complete Course Master data.");
+                }
+                RoundTeeSnapshot.captureRatings(roundTee, currentSourceTee, sourceHoles);
+                for (CourseHole sourceHole : sourceHoles) {
+                    RoundTeeHole target = byNumber.get(sourceHole.getHoleNumber());
+                    RoundTeeSnapshot.captureHole(target, roundTee, sourceHole);
+                    roundTeeHoleRepository.save(target);
+                }
+            } else if (currentSourceTee.isEligibleForGender("M")) {
+                roundTee.setCourseRating(currentSourceTee.getRatingForGender("M"));
+                roundTee.setSlope(currentSourceTee.getSlopeForGender("M"));
+                roundTee.setParTotal(currentSourceTee.getParForGender("M"));
+            }
             roundTeeRepository.save(roundTee);
         }
     }
@@ -211,8 +236,8 @@ public class RoundTeeProvisioningService {
             return null;
         }
 
-        // Prefer the men's rating context when male players are present. The current round_tee
-        // schema stores one frozen rating/slope/par set per source tee, not one per gender.
+        // Provision an option if at least one gender present in the roster can play it.
+        // The capture below saves both complete gender contexts on that single row.
         if (activePlayerGenders.contains("M") && courseTee.isEligibleForGender("M")) {
             return "M";
         }
@@ -222,43 +247,6 @@ public class RoundTeeProvisioningService {
         }
 
         return null;
-    }
-
-    private boolean hasCompleteHoleDataForGender(List<CourseHole> sourceHoles, String gender) {
-        if (sourceHoles == null || sourceHoles.size() != 18) {
-            return false;
-        }
-
-        for (CourseHole sourceHole : sourceHoles) {
-            if (sourceHole == null || sourceHole.getHoleNumber() == null) {
-                return false;
-            }
-            if (resolveHolePar(sourceHole, gender) == null || resolveHoleHandicap(sourceHole, gender) == null) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private Integer resolveHolePar(CourseHole sourceHole, String gender) {
-        if (sourceHole == null) {
-            return null;
-        }
-        if ("F".equals(normalizeGender(gender)) && sourceHole.getWomenPar() != null) {
-            return sourceHole.getWomenPar();
-        }
-        return sourceHole.getPar();
-    }
-
-    private Integer resolveHoleHandicap(CourseHole sourceHole, String gender) {
-        if (sourceHole == null) {
-            return null;
-        }
-        if ("F".equals(normalizeGender(gender)) && sourceHole.getWomenHandicap() != null) {
-            return sourceHole.getWomenHandicap();
-        }
-        return sourceHole.getHandicap();
     }
 
     private String normalizeGender(String gender) {
@@ -272,25 +260,19 @@ public class RoundTeeProvisioningService {
         return "M";
     }
 
-    private RoundTee createRoundTee(Round round, CourseTee sourceCourseTee, RoundTeeRole role, List<CourseHole> sourceHoles, String teeGenderContext) {
+    private RoundTee createRoundTee(Round round, CourseTee sourceCourseTee, RoundTeeRole role, List<CourseHole> sourceHoles) {
         RoundTee roundTee = new RoundTee();
         roundTee.setRound(round);
         roundTee.setSourceCourseTee(sourceCourseTee);
         roundTee.setTeeRole(role);
         roundTee.setCourseName(round.getCourse().getName());
         roundTee.setTeeName(sourceCourseTee.getTeeName());
-        roundTee.setCourseRating(sourceCourseTee.getRatingForGender(teeGenderContext));
-        roundTee.setSlope(sourceCourseTee.getSlopeForGender(teeGenderContext));
-        roundTee.setParTotal(sourceCourseTee.getParForGender(teeGenderContext));
+        RoundTeeSnapshot.captureRatings(roundTee, sourceCourseTee, sourceHoles);
         roundTee = roundTeeRepository.save(roundTee);
 
         for (CourseHole sourceHole : sourceHoles) {
             RoundTeeHole roundTeeHole = new RoundTeeHole();
-            roundTeeHole.setRoundTee(roundTee);
-            roundTeeHole.setHoleNumber(sourceHole.getHoleNumber());
-            roundTeeHole.setPar(resolveHolePar(sourceHole, teeGenderContext));
-            roundTeeHole.setHandicap(resolveHoleHandicap(sourceHole, teeGenderContext));
-            roundTeeHole.setYardage(sourceHole.getYardage());
+            RoundTeeSnapshot.captureHole(roundTeeHole, roundTee, sourceHole);
             roundTeeHoleRepository.save(roundTeeHole);
         }
 

@@ -4,6 +4,7 @@ import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.service.RoundEventCapabilityService;
 import com.myrtletrip.round.service.RoundTeeResolver;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.entity.HoleScore;
 import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
@@ -87,6 +88,8 @@ public class RoundScoreHistorySyncService {
             scorecard.setRoundTee(effectiveRoundTee);
         }
 
+        String gender = scorecard.getPlayer().getGender();
+        RoundTeeSnapshot.requireScoringSnapshot(effectiveRoundTee, gender);
         String partialSignature = null;
         if (holesPlayed < 18) {
             // The application records a withdrawal as the last completed hole, starting at hole 1.
@@ -109,8 +112,8 @@ public class RoundScoreHistorySyncService {
         entry.setCourse(round.getCourse());
         entry.setScoreDate(round.getRoundDate());
         entry.setCourseName(round.getCourse().getName());
-        entry.setCourseRating(effectiveRoundTee.getCourseRating());
-        entry.setSlope(effectiveRoundTee.getSlope());
+        entry.setCourseRating(RoundTeeSnapshot.rating(effectiveRoundTee, gender));
+        entry.setSlope(RoundTeeSnapshot.slope(effectiveRoundTee, gender));
         entry.setGrossScore(scorecard.getGrossScore());
         entry.setAdjustedGrossScore(scorecard.getAdjustedGrossScore());
         if (partialSignature != null) {
@@ -143,7 +146,10 @@ public class RoundScoreHistorySyncService {
     }
 
     private String partialSignature(Scorecard scorecard, RoundTee tee, int count) {
-        if (tee == null || tee.getId() == null || tee.getCourseRating() == null || tee.getSlope() == null || scorecard.getGrossScore() == null
+        String gender = scorecard.getPlayer().getGender();
+        BigDecimal rating = RoundTeeSnapshot.rating(tee, gender);
+        Integer slope = RoundTeeSnapshot.slope(tee, gender);
+        if (tee == null || tee.getId() == null || rating == null || slope == null || scorecard.getGrossScore() == null
                 || scorecard.getAdjustedGrossScore() == null) return null;
         Map<Integer, HoleScore> holes = new HashMap<>();
         for (HoleScore hole : holeScoreRepository.findByScorecard_IdOrderByHoleNumberAsc(scorecard.getId())) {
@@ -154,8 +160,8 @@ public class RoundScoreHistorySyncService {
             }
         }
         StringBuilder signature = new StringBuilder().append(tee.getId()).append(':')
-                .append(tee.getCourseRating().stripTrailingZeros().toPlainString()).append(':')
-                .append(tee.getSlope()).append(':').append(count);
+                .append(rating.stripTrailingZeros().toPlainString()).append(':')
+                .append(slope).append(':').append(count);
         for (int n = 1; n <= count; n++) {
             HoleScore hole = holes.get(n);
             if (hole == null) return null;

@@ -7,6 +7,7 @@ import com.myrtletrip.round.entity.RoundTeeHole;
 import com.myrtletrip.round.repository.RoundTeeHoleRepository;
 import com.myrtletrip.round.service.RoundEventCapabilityService;
 import com.myrtletrip.round.service.RoundTeeResolver;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.scoreentry.entity.HoleScore;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
@@ -126,10 +127,16 @@ public class ScoringCommandService {
         int courseHandicap = scorecard.getCourseHandicap() == null ? 0 : scorecard.getCourseHandicap();
         boolean scramble = isScramble(round);
 
+        String gender = scorecard.getPlayer() == null ? "M" : scorecard.getPlayer().getGender();
+        if (!scramble) RoundTeeSnapshot.requireScoringSnapshot(roundTee, gender);
         for (RoundTeeHole roundTeeHole : roundTeeHoles) {
             int holeNumber = roundTeeHole.getHoleNumber();
-            int par = roundTeeHole.getPar();
-            int strokeIndex = roundTeeHole.getHandicap();
+            Integer par = RoundTeeSnapshot.holePar(roundTeeHole, gender);
+            Integer strokeIndex = RoundTeeSnapshot.strokeIndex(roundTeeHole, gender);
+            if (!scramble && (par == null || strokeIndex == null)) {
+                throw new IllegalStateException("Missing saved hole par or stroke index for " + roundTee.getTeeName()
+                        + " hole " + holeNumber);
+            }
 
             HoleScore holeScore = holeScoreByHoleNumber.get(holeNumber);
             if (holeScore == null) {

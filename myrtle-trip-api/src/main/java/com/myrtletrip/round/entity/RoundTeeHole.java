@@ -29,6 +29,17 @@ public class RoundTeeHole {
     @Column(name = "yardage")
     private Integer yardage;
 
+    @Column(name = "women_par")
+    private Integer womenPar;
+
+    @Column(name = "women_handicap")
+    private Integer womenHandicap;
+
+    public Integer getWomenPar() { return womenPar; }
+    public void setWomenPar(Integer womenPar) { this.womenPar = womenPar; }
+    public Integer getWomenHandicap() { return womenHandicap; }
+    public void setWomenHandicap(Integer womenHandicap) { this.womenHandicap = womenHandicap; }
+
     public Long getId() {
         return id;
     }

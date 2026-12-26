@@ -15,6 +15,7 @@ import com.myrtletrip.handicap.service.RoundHandicapService;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.entity.RoundTeeHole;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.round.model.RoundTeeRole;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeeHoleRepository;
@@ -170,10 +171,12 @@ public class TripStartInitializationService {
             RoundTee defaultRoundTee = createRoundTee(round, course, defaultCourseTee, RoundTeeRole.DEFAULT, "M");
             RoundTee womenDefaultRoundTee = null;
             if (womenDefaultCourseTee != null) {
-                // Always create a separate women's default RoundTee. Even when the selected
-                // source course tee is the same named tee as the men's default, the women's
-                // rating/slope/par can differ and must drive handicap/stroke calculations.
-                womenDefaultRoundTee = createRoundTee(round, course, womenDefaultCourseTee, RoundTeeRole.PLAYER_OPTION, "F");
+                if (womenDefaultCourseTee.getId().equals(defaultCourseTee.getId())) {
+                    womenDefaultRoundTee = defaultRoundTee;
+                    RoundTeeSnapshot.requireFemaleSnapshot(defaultRoundTee, "F");
+                } else {
+                    womenDefaultRoundTee = createRoundTee(round, course, womenDefaultCourseTee, RoundTeeRole.PLAYER_OPTION, "F");
+                }
             }
 
             round.setDefaultRoundTee(defaultRoundTee);
@@ -325,11 +328,6 @@ public class TripStartInitializationService {
         rt.setTeeRole(teeRole);
         rt.setCourseName(course.getName());
         rt.setTeeName(courseTee.getTeeName());
-        rt.setCourseRating(courseTee.getRatingForGender(gender));
-        rt.setSlope(courseTee.getSlopeForGender(gender));
-        rt.setParTotal(courseTee.getParForGender(gender));
-        rt = roundTeeRepository.save(rt);
-
         List<CourseHole> sourceHoles = resolveSourceHoles(courseTee);
 
         if (sourceHoles.size() != 18) {
@@ -340,18 +338,15 @@ public class TripStartInitializationService {
             );
         }
 
+        if (!RoundTeeSnapshot.complete(courseTee, sourceHoles, gender)) {
+            throw new IllegalStateException("Incomplete rating or hole data for " + courseTee.getTeeName()
+                    + " (gender " + gender + ").");
+        }
+        RoundTeeSnapshot.captureRatings(rt, courseTee, sourceHoles);
+        rt = roundTeeRepository.save(rt);
         for (CourseHole sourceHole : sourceHoles) {
             RoundTeeHole roundTeeHole = new RoundTeeHole();
-            roundTeeHole.setRoundTee(rt);
-            roundTeeHole.setHoleNumber(sourceHole.getHoleNumber());
-            if ("F".equalsIgnoreCase(gender) && sourceHole.getWomenPar() != null && sourceHole.getWomenHandicap() != null) {
-                roundTeeHole.setPar(sourceHole.getWomenPar());
-                roundTeeHole.setHandicap(sourceHole.getWomenHandicap());
-            } else {
-                roundTeeHole.setPar(sourceHole.getPar());
-                roundTeeHole.setHandicap(sourceHole.getHandicap());
-            }
-            roundTeeHole.setYardage(sourceHole.getYardage());
+            RoundTeeSnapshot.captureHole(roundTeeHole, rt, sourceHole);
             roundTeeHoleRepository.save(roundTeeHole);
         }
 

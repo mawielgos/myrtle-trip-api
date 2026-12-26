@@ -4,6 +4,7 @@ import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.service.RoundTeeResolver;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.trip.entity.Trip;
 import com.myrtletrip.trip.entity.TripPlayer;
@@ -91,6 +92,9 @@ public class RoundHandicapService {
     public void populateCurrentHandicaps(Scorecard scorecard, String handicapGroupCode) {
         if (scorecard == null) throw new IllegalArgumentException("scorecard is required");
 
+        if (scorecard.getPlayer() != null && RoundTeeSnapshot.female(scorecard.getPlayer().getGender())) {
+            RoundTeeSnapshot.requireScoringSnapshot(roundTeeResolver.resolve(scorecard), scorecard.getPlayer().getGender());
+        }
         Integer courseHandicap = calculateCourseHandicap(scorecard, handicapGroupCode);
         scorecard.setCourseHandicap(courseHandicap);
 

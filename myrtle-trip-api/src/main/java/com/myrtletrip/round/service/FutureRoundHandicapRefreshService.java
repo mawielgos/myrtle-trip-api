@@ -99,6 +99,13 @@ public class FutureRoundHandicapRefreshService {
         if (cards.isEmpty() || cards.stream().anyMatch(card -> card.getRoundTee() == null)) {
             return;
         }
+        // A legacy women's card has no trustworthy snapshot yet. Leave the round
+        // for explicit setup/refresh rather than blocking finalization of an earlier round.
+        if (cards.stream().anyMatch(card -> card.getPlayer() != null
+                && RoundTeeSnapshot.female(card.getPlayer().getGender())
+                && !RoundTeeSnapshot.eligible(card.getRoundTee(), "F"))) {
+            return;
+        }
         // Do not change a round that has begun, even if only one golfer or scramble team has scored.
         if (cards.stream().anyMatch(card -> card.getGrossScore() != null
                 || card.getNetScore() != null || card.getAdjustedGrossScore() != null)

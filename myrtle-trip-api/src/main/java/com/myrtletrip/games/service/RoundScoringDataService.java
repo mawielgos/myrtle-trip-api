@@ -10,6 +10,7 @@ import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.entity.RoundTeeHole;
 import com.myrtletrip.round.repository.RoundTeeHoleRepository;
 import com.myrtletrip.round.service.RoundTeeResolver;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.handicap.service.HoleHandicapAllocation;
 import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.round.entity.RoundGroup;
@@ -113,11 +114,14 @@ public class RoundScoringDataService {
                 Scorecard card = cards.get(player.getScorecardId());
                 if (card == null || player.getPlayingHandicap() == null) continue;
                 RoundTee tee = roundTeeResolver.resolve(card);
+                String gender = card.getPlayer() == null ? "M" : card.getPlayer().getGender();
+                RoundTeeSnapshot.requireScoringSnapshot(tee, gender);
                 for (RoundTeeHole hole : roundTeeHoleRepository.findByRoundTee_IdOrderByHoleNumberAsc(tee.getId())) {
+                    Integer par = RoundTeeSnapshot.holePar(hole, gender);
+                    Integer strokeIndex = RoundTeeSnapshot.strokeIndex(hole, gender);
                     if (hole.getHoleNumber() == null || hole.getHoleNumber() <= player.getWithdrawalHoleNumber()
-                            || hole.getHoleNumber() > 18 || hole.getPar() == null || hole.getHandicap() == null) continue;
-                    int par = hole.getPar();
-                    int gross = par + HoleHandicapAllocation.strokesReceived(player.getPlayingHandicap(), hole.getHandicap());
+                            || hole.getHoleNumber() > 18 || par == null || strokeIndex == null) continue;
+                    int gross = par + HoleHandicapAllocation.strokesReceived(player.getPlayingHandicap(), strokeIndex);
                     player.getMiddleManNetPars().put(hole.getHoleNumber(), new PlayerScoringData.NetPar(par, gross));
                 }
             }

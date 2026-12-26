@@ -61,16 +61,16 @@ public class RoundTeeResolver {
             return null;
         }
 
+        if (RoundTeeSnapshot.eligible(round.getDefaultRoundTee(), "F")) {
+            return round.getDefaultRoundTee();
+        }
         List<RoundTee> roundTees = roundTeeRepository.findByRound_IdOrderByTeeNameAsc(round.getId());
         if (roundTees == null || roundTees.isEmpty()) {
             return null;
         }
 
         for (RoundTee roundTee : roundTees) {
-            if (roundTee == null || roundTee.getSourceCourseTee() == null) {
-                continue;
-            }
-            if (roundTee.getSourceCourseTee().isEligibleForGender("F")) {
+            if (RoundTeeSnapshot.eligible(roundTee, "F")) {
                 return roundTee;
             }
         }

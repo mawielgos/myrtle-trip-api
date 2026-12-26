@@ -43,6 +43,28 @@ public class RoundTee {
     @Column(name = "par_total", nullable = false)
     private Integer parTotal;
 
+    // Null identifies a legacy snapshot whose gender provenance was not recorded.
+    @Column(name = "snapshot_gender", length = 1)
+    private String snapshotGender;
+
+    @Column(name = "women_course_rating", precision = 5, scale = 2)
+    private BigDecimal womenCourseRating;
+
+    @Column(name = "women_slope")
+    private Integer womenSlope;
+
+    @Column(name = "women_par_total")
+    private Integer womenParTotal;
+
+    public String getSnapshotGender() { return snapshotGender; }
+    public void setSnapshotGender(String snapshotGender) { this.snapshotGender = snapshotGender; }
+    public BigDecimal getWomenCourseRating() { return womenCourseRating; }
+    public void setWomenCourseRating(BigDecimal rating) { this.womenCourseRating = rating; }
+    public Integer getWomenSlope() { return womenSlope; }
+    public void setWomenSlope(Integer slope) { this.womenSlope = slope; }
+    public Integer getWomenParTotal() { return womenParTotal; }
+    public void setWomenParTotal(Integer par) { this.womenParTotal = par; }
+
     public Long getId() {
         return id;
     }

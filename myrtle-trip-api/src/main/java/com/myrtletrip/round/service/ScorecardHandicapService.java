@@ -138,12 +138,21 @@ public class ScorecardHandicapService {
         // downstream finalized rounds affected by an earlier corrected differential.
         // Preserve the existing Course Master refresh behavior for open rounds.
         if (!finalized) {
+            // A pre-migration mixed round that has already been played cannot safely
+            // acquire women's historical data by copying today's Course Master.
+            for (Scorecard card : scorecards) {
+                if (card.getPlayer() != null && RoundTeeSnapshot.female(card.getPlayer().getGender())
+                        && !RoundTeeSnapshot.eligible(card.getRoundTee(), "F")
+                        && (card.getGrossScore() != null || card.getThruHole() != null)) {
+                    throw new IllegalStateException("Cannot refresh a played legacy women's scorecard without a verified tee snapshot.");
+                }
+            }
             roundTeeProvisioningService.refreshRoundTeeSnapshotsFromCourseMaster(round);
         }
 
         for (Scorecard scorecard : scorecards) {
             if (scorecard.getRoundTee() == null) {
-                scorecard.setRoundTee(scorecard.getRound().getDefaultRoundTee());
+                scorecard.setRoundTee(roundTeeResolver.resolve(scorecard));
             }
 
             refreshHandicaps(scorecard, !allowFinalized);
@@ -189,15 +198,8 @@ public class ScorecardHandicapService {
         if (targetRoundTee == null) {
             throw new IllegalArgumentException("targetRoundTee is required");
         }
-        if (targetRoundTee.getSourceCourseTee() == null) {
-            return;
-        }
         String normalizedGender = normalizeGender(player.getGender());
-        // The database stores one round_tee row per source course tee. A row may carry
-        // the men's snapshot values while the source CourseTee also has women's
-        // rating/slope/par. Do not require the round_tee snapshot to match the player's
-        // gender; validate against the source CourseTee eligibility instead.
-        if (!targetRoundTee.getSourceCourseTee().isEligibleForGender(normalizedGender)) {
+        if (!RoundTeeSnapshot.eligible(targetRoundTee, normalizedGender)) {
             throw new IllegalArgumentException(
                     "Tee " + targetRoundTee.getTeeName()
                             + " is not eligible for " + player.getDisplayName()

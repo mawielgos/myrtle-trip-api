@@ -1,6 +1,7 @@
 package com.myrtletrip.handicap.service;
 
 import com.myrtletrip.round.entity.RoundTee;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -18,9 +19,9 @@ public class CourseHandicapService {
             return null;
         }
 
-        BigDecimal courseRating = resolveCourseRating(roundTee, gender);
-        Integer slopeValue = resolveSlope(roundTee, gender);
-        Integer parTotal = resolveParTotal(roundTee, gender);
+        BigDecimal courseRating = RoundTeeSnapshot.rating(roundTee, gender);
+        Integer slopeValue = RoundTeeSnapshot.slope(roundTee, gender);
+        Integer parTotal = RoundTeeSnapshot.par(roundTee, gender);
         BigDecimal slope = slopeValue == null ? null : BigDecimal.valueOf(slopeValue);
 
         if (slope == null || courseRating == null || parTotal == null) {
@@ -35,31 +36,4 @@ public class CourseHandicapService {
         return courseHandicap.setScale(0, RoundingMode.HALF_UP).intValue();
     }
 
-    private BigDecimal resolveCourseRating(RoundTee roundTee, String gender) {
-        if ("F".equalsIgnoreCase(normalizeGender(gender)) && roundTee.getSourceCourseTee() != null) {
-            return roundTee.getSourceCourseTee().getRatingForGender(gender);
-        }
-        return roundTee.getCourseRating();
-    }
-
-    private Integer resolveSlope(RoundTee roundTee, String gender) {
-        if ("F".equalsIgnoreCase(normalizeGender(gender)) && roundTee.getSourceCourseTee() != null) {
-            return roundTee.getSourceCourseTee().getSlopeForGender(gender);
-        }
-        return roundTee.getSlope();
-    }
-
-    private Integer resolveParTotal(RoundTee roundTee, String gender) {
-        if ("F".equalsIgnoreCase(normalizeGender(gender)) && roundTee.getSourceCourseTee() != null) {
-            return roundTee.getSourceCourseTee().getParForGender(gender);
-        }
-        return roundTee.getParTotal();
-    }
-
-    private String normalizeGender(String gender) {
-        if (gender == null || gender.trim().isEmpty()) {
-            return "M";
-        }
-        return gender.trim().toUpperCase();
-    }
 }

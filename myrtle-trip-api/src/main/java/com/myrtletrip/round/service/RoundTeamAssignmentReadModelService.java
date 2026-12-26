@@ -153,64 +153,25 @@ public class RoundTeamAssignmentReadModelService {
             response.setSourceCourseTeeId(sourceTee == null ? null : sourceTee.getId());
             response.setTeeName(tee.getTeeName());
 
-            if (sourceTee == null) {
-                response.setMenCourseRating(tee.getCourseRating());
-                response.setMenSlope(tee.getSlope());
-                response.setMenParTotal(tee.getParTotal());
+            BigDecimal menRating = RoundTeeSnapshot.rating(tee, "M");
+            Integer menSlope = RoundTeeSnapshot.slope(tee, "M");
+            Integer menPar = RoundTeeSnapshot.par(tee, "M");
+            BigDecimal womenRating = RoundTeeSnapshot.rating(tee, "F");
+            Integer womenSlope = RoundTeeSnapshot.slope(tee, "F");
+            Integer womenPar = RoundTeeSnapshot.par(tee, "F");
 
-                response.setEligibleForMen(true);
-                response.setEligibleForWomen(false);
-
-                String display = buildTeeDisplayName(
-                        tee.getTeeName(),
-                        tee.getCourseRating(),
-                        tee.getSlope(),
-                        tee.getParTotal()
-                );
-
-                response.setDisplayName(display);
-                response.setDisplayNameForMen(display);
-                response.setDisplayNameForWomen(display);
-            } else {
-                BigDecimal menRating = tee.getCourseRating();
-                Integer menSlope = tee.getSlope();
-                Integer menPar = tee.getParTotal();
-
-                BigDecimal womenRating = sourceTee.getRatingForGender("F");
-                Integer womenSlope = sourceTee.getSlopeForGender("F");
-                Integer womenPar = sourceTee.getParForGender("F");
-
-                response.setMenCourseRating(menRating);
-                response.setMenSlope(menSlope);
-                response.setMenParTotal(menPar);
-
-                response.setWomenCourseRating(womenRating);
-                response.setWomenSlope(womenSlope);
-                response.setWomenParTotal(womenPar);
-
-                // One round_tee row is stored per source course tee because the database
-                // enforces uq_round_tee_round_source_course_tee. Eligibility is therefore
-                // based on the source CourseTee's gender-specific rating/slope/par, not on
-                // whether the round_tee snapshot happens to match the men's or women's values.
-                response.setEligibleForMen(sourceTee.isEligibleForGender("M"));
-                response.setEligibleForWomen(sourceTee.isEligibleForGender("F"));
-
-                response.setDisplayNameForMen(buildTeeDisplayName(
-                        tee.getTeeName(),
-                        menRating,
-                        menSlope,
-                        menPar
-                ));
-
-                response.setDisplayNameForWomen(buildTeeDisplayName(
-                        tee.getTeeName(),
-                        womenRating,
-                        womenSlope,
-                        womenPar
-                ));
-
-                response.setDisplayName(response.getDisplayNameForMen());
-            }
+            response.setMenCourseRating(menRating);
+            response.setMenSlope(menSlope);
+            response.setMenParTotal(menPar);
+            response.setWomenCourseRating(womenRating);
+            response.setWomenSlope(womenSlope);
+            response.setWomenParTotal(womenPar);
+            response.setEligibleForMen(RoundTeeSnapshot.eligible(tee, "M"));
+            response.setEligibleForWomen(RoundTeeSnapshot.eligible(tee, "F"));
+            response.setDisplayNameForMen(buildTeeDisplayName(tee.getTeeName(), menRating, menSlope, menPar));
+            response.setDisplayNameForWomen(buildTeeDisplayName(tee.getTeeName(), womenRating, womenSlope, womenPar));
+            response.setDisplayName(RoundTeeSnapshot.eligible(tee, "M")
+                    ? response.getDisplayNameForMen() : response.getDisplayNameForWomen());
 
             result.add(response);
         }
