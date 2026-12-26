@@ -9,14 +9,18 @@ import com.myrtletrip.games.model.PlayerScoringData;
 import com.myrtletrip.games.model.RoundScoringData;
 import com.myrtletrip.games.model.TeamHoleScoringData;
 import com.myrtletrip.games.model.TeamScoringData;
+import com.myrtletrip.round.model.ScrambleScoreEntryMode;
 import org.springframework.stereotype.Service;
+
+import java.util.HashSet;
+import java.util.Set;
 
 @Service
 public class RoundTeamGameResultService {
 
     public boolean isCompleteForScoring(EventScoringContext context) {
         if (context.getEventType() == RoundEventType.TEAM_SCRAMBLE) {
-            return isCompleteTeamScrambleData(context.getScoringData());
+            return isCompleteTeamScrambleData(context);
         }
 
         return isCompletePlayerScoreData(context);
@@ -97,8 +101,26 @@ public class RoundTeamGameResultService {
         return null;
     }
 
-    private boolean isCompleteTeamScrambleData(RoundScoringData data) {
+    private boolean isCompleteTeamScrambleData(EventScoringContext context) {
+        RoundScoringData data = context.getScoringData();
+        if (data.getTeams().isEmpty()) return false;
+        boolean draft = context.getRound() != null && !Boolean.TRUE.equals(context.getRound().getFinalized());
+        ScrambleScoreEntryMode mode = draft
+                ? ScrambleScoreEntryMode.parse(context.getRound().getScrambleScoreEntryMode()) : null;
         for (TeamScoringData team : data.getTeams()) {
+            if (draft) {
+                Set<Integer> validHoles = new HashSet<>();
+                for (TeamHoleScoringData hole : team.getScrambleHoleScores()) {
+                    if (hole != null && ScrambleScoreEntryMode.validScore(hole.getGross())) {
+                        validHoles.add(hole.getHoleNumber());
+                    }
+                }
+                if (!mode.isComplete(team.getScrambleTotalScore(), team.getScrambleHoleScores().size(), validHoles)) {
+                    return false;
+                }
+                continue;
+            }
+            // Do not reinterpret the previously finalized historical results.
             if (team.getScrambleTotalScore() != null) {
                 continue;
             }

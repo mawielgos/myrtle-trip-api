@@ -5,6 +5,8 @@ import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.prize.service.TripPrizeRecalculationService;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
+import com.myrtletrip.round.entity.RoundTeam;
+import com.myrtletrip.scoreentry.entity.TeamHoleScore;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
 import com.myrtletrip.scoreentry.entity.HoleScore;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
@@ -147,9 +150,68 @@ class RoundCompletionServiceTest {
         }).toList();
     }
 
+    @Test
+    void draftScrambleWithMixedModesCannotBeFinalizedButLegacyFinalizedReadIsPreserved() {
+        Fixture f = new Fixture();
+        when(f.capabilityService.getCapabilities(f.round)).thenReturn(
+                new RoundEventCapabilityService.RoundEventCapabilities(true, false, true, false, false, true, 2));
+        when(f.round.getScrambleScoreEntryMode()).thenReturn("HOLES");
+        RoundTeam total = mock(RoundTeam.class);
+        when(total.getId()).thenReturn(21L);
+        when(total.getScrambleTotalScore()).thenReturn(68);
+        RoundTeam holes = mock(RoundTeam.class);
+        when(holes.getId()).thenReturn(22L);
+        // Mockito returns zero for unstubbed Integer getters, not the nullable DB value.
+        when(holes.getScrambleTotalScore()).thenReturn(null);
+        List<TeamHoleScore> card = IntStream.rangeClosed(1, 18).mapToObj(h -> {
+            TeamHoleScore score = new TeamHoleScore();
+            score.setHoleNumber(h);
+            score.setStrokes(4);
+            return score;
+        }).toList();
+        List<RoundTeam> teams = List.of(total, holes);
+        when(f.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(13L)).thenReturn(teams);
+        when(f.teamHoleScoreRepository.findByRoundTeam_IdOrderByHoleNumberAsc(22L)).thenReturn(card);
+
+        assertEquals(1, f.readinessService.calculateMissingScoreCount(f.round, List.of(), teams));
+        assertThrows(IllegalStateException.class, () -> f.service.finalizeRound(13L));
+        verify(f.round, never()).setFinalized(true);
+        verifyNoInteractions(f.prizeService, f.history);
+
+        // Read-only compatibility for legacy results; no change or re-finalization.
+        when(f.round.getFinalized()).thenReturn(true);
+        assertEquals(0, f.readinessService.calculateMissingScoreCount(f.round, List.of(), teams));
+    }
+
+    @Test
+    void completeHoleModeScrambleFinalizesWithoutPostingIndividualHistory() {
+        Fixture f = new Fixture();
+        when(f.capabilityService.getCapabilities(f.round)).thenReturn(
+                new RoundEventCapabilityService.RoundEventCapabilities(true, false, true, false, false, true, 3));
+        when(f.round.getScrambleScoreEntryMode()).thenReturn("HOLES");
+        RoundTeam team = mock(RoundTeam.class);
+        when(team.getId()).thenReturn(21L);
+        when(team.getScrambleTotalScore()).thenReturn(null);
+        List<TeamHoleScore> card = IntStream.rangeClosed(1, 18).mapToObj(h -> {
+            TeamHoleScore score = new TeamHoleScore();
+            score.setHoleNumber(h);
+            score.setStrokes(4);
+            return score;
+        }).toList();
+        when(f.roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(13L)).thenReturn(List.of(team));
+        when(f.teamHoleScoreRepository.findByRoundTeam_IdOrderByHoleNumberAsc(21L)).thenReturn(card);
+        assertEquals(0, f.readinessService.calculateMissingScoreCount(f.round, List.of(), List.of(team)));
+
+        f.service.finalizeRound(13L);
+        verify(f.round).setFinalized(true);
+        verify(f.prizeService).recalculate(101L);
+        verifyNoInteractions(f.history, f.futureHandicaps);
+    }
+
     private static final class Fixture {
         private final Round round = mock(Round.class);
         private final RoundRepository roundRepository = mock(RoundRepository.class);
+        private final RoundTeamRepository roundTeamRepository = mock(RoundTeamRepository.class);
         private final ScorecardRepository scorecardRepository = mock(ScorecardRepository.class);
         private final HoleScoreRepository holeScoreRepository = mock(HoleScoreRepository.class);
         private final TeamHoleScoreRepository teamHoleScoreRepository = mock(TeamHoleScoreRepository.class);
@@ -162,7 +224,7 @@ class RoundCompletionServiceTest {
         private final RoundScoreReadinessService readinessService = new RoundScoreReadinessService(
                 teamHoleScoreRepository, holeScoreRepository, mock(RoundTeeResolver.class), capabilityService);
         private final RoundCompletionService service = new RoundCompletionService(
-                roundRepository, mock(RoundTeamRepository.class), scorecardRepository, teamHoleScoreRepository,
+                roundRepository, roundTeamRepository, scorecardRepository,
                 history, mock(ScorecardHandicapService.class), tripService, mock(RoundGameScoringService.class),
                 prizeService, entityManager, mock(TripEditingGuardService.class), capabilityService, readinessService, futureHandicaps);
 

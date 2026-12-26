@@ -3,6 +3,7 @@ package com.myrtletrip.round.service;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTeam;
 import com.myrtletrip.round.entity.RoundTee;
+import com.myrtletrip.round.model.ScrambleScoreEntryMode;
 import com.myrtletrip.scoreentry.entity.HoleScore;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.entity.TeamHoleScore;
@@ -92,7 +93,7 @@ public class RoundScoreReadinessService {
         int missing = 0;
 
         if (capabilities.hasScrambleEvent()) {
-            missing += calculateMissingScrambleTeamScoreCount(teams);
+            missing += calculateMissingScrambleTeamScoreCount(round, teams);
         }
 
         if (capabilities.requiresPlayerScorecards()) {
@@ -102,33 +103,35 @@ public class RoundScoreReadinessService {
         return missing;
     }
 
-    private int calculateMissingScrambleTeamScoreCount(List<RoundTeam> teams) {
+    int calculateMissingScrambleTeamScoreCount(Round round, List<RoundTeam> teams) {
         int missing = 0;
         if (teams == null || teams.isEmpty()) {
             return 1;
         }
+        boolean finalized = Boolean.TRUE.equals(round.getFinalized());
+        ScrambleScoreEntryMode mode = ScrambleScoreEntryMode.parse(round.getScrambleScoreEntryMode());
         for (RoundTeam team : teams) {
             if (team == null || team.getId() == null) {
                 missing++;
                 continue;
             }
-            if (team.getScrambleTotalScore() != null) {
+            // Preserve the read behavior of already-finalized historical rounds.
+            if (finalized && team.getScrambleTotalScore() != null) {
                 continue;
             }
             List<TeamHoleScore> holeScores = teamHoleScoreRepository.findByRoundTeam_IdOrderByHoleNumberAsc(team.getId());
-            if (holeScores == null || holeScores.size() != 18) {
-                missing++;
-                continue;
-            }
+            if (holeScores == null) holeScores = List.of();
             Set<Integer> holes = new HashSet<>();
             for (TeamHoleScore holeScore : holeScores) {
-                if (holeScore != null && holeScore.getHoleNumber() != null && holeScore.getStrokes() != null) {
+                if (holeScore != null && holeScore.getHoleNumber() != null
+                        && (finalized ? holeScore.getStrokes() != null : ScrambleScoreEntryMode.validScore(holeScore.getStrokes()))) {
                     holes.add(holeScore.getHoleNumber());
                 }
             }
-            if (holes.size() != 18) {
-                missing++;
-            }
+            boolean complete = finalized
+                    ? holeScores.size() == 18 && holes.size() == 18
+                    : mode.isComplete(team.getScrambleTotalScore(), holeScores.size(), holes);
+            if (!complete) missing++;
         }
         return missing;
     }

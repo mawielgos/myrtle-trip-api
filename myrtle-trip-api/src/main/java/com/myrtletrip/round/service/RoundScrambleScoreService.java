@@ -7,6 +7,7 @@ import com.myrtletrip.round.dto.SaveRoundScrambleTeamScoreRequest;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTeam;
 import com.myrtletrip.round.entity.RoundTeamPlayer;
+import com.myrtletrip.round.model.ScrambleScoreEntryMode;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
@@ -17,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
@@ -80,7 +83,10 @@ public class RoundScrambleScoreService {
 
     @Transactional
     public void saveScrambleScores(Long roundId, SaveRoundScrambleScoresRequest request) {
-        Round round = loadScrambleRound(roundId);
+        // Serialize mode selection with other score writes and finalization.
+        Round round = roundRepository.findByIdForUpdate(roundId)
+                .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
+        requireScrambleRound(round, roundId);
         tripEditingGuardService.assertCorrectionAllowedForRound(round);
 
         if (request == null || request.getTeams() == null || request.getTeams().isEmpty()) {
@@ -93,38 +99,62 @@ public class RoundScrambleScoreService {
             teamById.put(team.getId(), team);
         }
 
-        String entryMode = normalizeEntryMode(request.getEntryMode());
-        boolean totalMode = "TOTAL".equals(entryMode);
-
-        if (Boolean.TRUE.equals(round.getFinalized()) && !entryMode.equals(resolveScrambleScoreEntryMode(round))) {
+        ScrambleScoreEntryMode entryMode = ScrambleScoreEntryMode.parse(request.getEntryMode());
+        ScrambleScoreEntryMode previousMode = ScrambleScoreEntryMode.parse(round.getScrambleScoreEntryMode());
+        boolean totalMode = entryMode == ScrambleScoreEntryMode.TOTAL;
+        boolean modeChanged = entryMode != previousMode;
+        if (Boolean.TRUE.equals(round.getFinalized()) && modeChanged) {
             throw new IllegalStateException("Cannot change Scramble scoring mode after this round is finalized.");
         }
 
-        round.setScrambleScoreEntryMode(entryMode);
-        roundRepository.save(round);
-
+        // Check the whole request before touching scores. Partial saves in the
+        // current mode are supported; switching modes must replace every team
+        // with stored scores so no old values are silently dropped or mixed in.
+        Set<Long> suppliedTeamIds = new HashSet<>();
         for (SaveRoundScrambleTeamScoreRequest teamRequest : request.getTeams()) {
             if (teamRequest == null || teamRequest.getRoundTeamId() == null) {
                 throw new IllegalArgumentException("roundTeamId is required");
             }
-
-            RoundTeam team = teamById.get(teamRequest.getRoundTeamId());
-            if (team == null) {
-                throw new IllegalArgumentException("Team does not belong to round " + roundId + ": " + teamRequest.getRoundTeamId());
+            Long teamId = teamRequest.getRoundTeamId();
+            if (!teamById.containsKey(teamId)) {
+                throw new IllegalArgumentException("Team does not belong to round " + roundId + ": " + teamId);
             }
-
+            if (!suppliedTeamIds.add(teamId)) {
+                throw new IllegalArgumentException("Duplicate scramble score for teamId=" + teamId);
+            }
             if (totalMode) {
-                Integer totalScore = teamRequest.getTotalScore();
-                validateScore(totalScore, "total score", team.getId());
-                team.setScrambleTotalScore(totalScore);
+                validateScore(teamRequest.getTotalScore(), "total score", teamId);
+            } else {
+                List<Integer> holes = teamRequest.getHoles();
+                if (holes == null || holes.size() != 18) {
+                    throw new IllegalArgumentException("Exactly 18 scramble hole scores are required for teamId=" + teamId);
+                }
+                for (int i = 0; i < 18; i++) {
+                    validateScore(holes.get(i), "hole " + (i + 1), teamId);
+                }
+            }
+        }
+        if (modeChanged) {
+            for (RoundTeam team : roundTeams) {
+                if (!suppliedTeamIds.contains(team.getId()) && (team.getScrambleTotalScore() != null
+                        || !teamHoleScoreRepository.findByRoundTeam_IdOrderByHoleNumberAsc(team.getId()).isEmpty())) {
+                    throw new IllegalStateException(
+                            "Changing Scramble scoring mode requires replacement scores for every previously scored team.");
+                }
+            }
+        }
+
+        round.setScrambleScoreEntryMode(entryMode.name());
+        roundRepository.save(round);
+        for (SaveRoundScrambleTeamScoreRequest teamRequest : request.getTeams()) {
+            RoundTeam team = teamById.get(teamRequest.getRoundTeamId());
+            if (totalMode) {
+                team.setScrambleTotalScore(teamRequest.getTotalScore());
                 roundTeamRepository.save(team);
                 teamHoleScoreRepository.deleteByRoundTeam_Id(team.getId());
             } else {
                 team.setScrambleTotalScore(null);
                 roundTeamRepository.save(team);
-                if (teamRequest.getHoles() == null || teamRequest.getHoles().size() != 18) {
-                    throw new IllegalArgumentException("Exactly 18 scramble hole scores are required for teamId=" + team.getId());
-                }
                 saveHoleScores(team, teamRequest.getHoles());
             }
         }
@@ -136,7 +166,6 @@ public class RoundScrambleScoreService {
         for (int i = 0; i < 18; i++) {
             int holeNumber = i + 1;
             Integer strokes = holes.get(i);
-            validateScore(strokes, "hole " + holeNumber, team.getId());
 
             TeamHoleScore score = teamHoleScoreRepository
                     .findByRoundTeam_IdAndHoleNumber(team.getId(), holeNumber)
@@ -148,34 +177,21 @@ public class RoundScrambleScoreService {
         }
     }
 
-    private String normalizeEntryMode(String entryMode) {
-        if (entryMode == null || entryMode.trim().isEmpty()) {
-            return "TOTAL";
-        }
-        String normalized = entryMode.trim().toUpperCase();
-        if ("HOLES".equals(normalized)) {
-            return "HOLES";
-        }
-        if ("TOTAL".equals(normalized)) {
-            return "TOTAL";
-        }
-        throw new IllegalArgumentException("Invalid Scramble scoring mode: " + entryMode);
-    }
-
     private String resolveScrambleScoreEntryMode(Round round) {
-        if (round == null) {
-            return "TOTAL";
-        }
-        return normalizeEntryMode(round.getScrambleScoreEntryMode());
+        return ScrambleScoreEntryMode.parse(round.getScrambleScoreEntryMode()).name();
     }
 
     private Round loadScrambleRound(Long roundId) {
         Round round = roundRepository.findById(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
+        requireScrambleRound(round, roundId);
+        return round;
+    }
+
+    private void requireScrambleRound(Round round, Long roundId) {
         if (!roundEventCapabilityService.isScrambleRound(round)) {
             throw new IllegalArgumentException("Round does not include a scramble event: " + roundId);
         }
-        return round;
     }
 
     private void validateScore(Integer score, String label, Long teamId) {

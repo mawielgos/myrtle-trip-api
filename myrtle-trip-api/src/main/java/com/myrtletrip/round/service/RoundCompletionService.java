@@ -7,9 +7,7 @@ import com.myrtletrip.round.entity.RoundTeam;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
 import com.myrtletrip.scoreentry.entity.Scorecard;
-import com.myrtletrip.scoreentry.entity.TeamHoleScore;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
-import com.myrtletrip.scoreentry.repository.TeamHoleScoreRepository;
 import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.scorehistory.service.RoundScoreHistorySyncService;
 import com.myrtletrip.trip.service.TripService;
@@ -28,7 +26,6 @@ public class RoundCompletionService {
     private final RoundRepository roundRepository;
     private final RoundTeamRepository roundTeamRepository;
     private final ScorecardRepository scorecardRepository;
-    private final TeamHoleScoreRepository teamHoleScoreRepository;
     private final RoundScoreHistorySyncService roundScoreHistorySyncService;
     private final ScorecardHandicapService scorecardHandicapService;
     private final TripService tripService;
@@ -43,7 +40,6 @@ public class RoundCompletionService {
     public RoundCompletionService(RoundRepository roundRepository,
             RoundTeamRepository roundTeamRepository,
             ScorecardRepository scorecardRepository,
-            TeamHoleScoreRepository teamHoleScoreRepository,
             RoundScoreHistorySyncService roundScoreHistorySyncService,
             ScorecardHandicapService scorecardHandicapService,
             TripService tripService,
@@ -57,7 +53,6 @@ public class RoundCompletionService {
 		this.roundRepository = roundRepository;
 		this.roundTeamRepository = roundTeamRepository;
 		this.scorecardRepository = scorecardRepository;
-		this.teamHoleScoreRepository = teamHoleScoreRepository;
 		this.roundScoreHistorySyncService = roundScoreHistorySyncService;
 		this.scorecardHandicapService = scorecardHandicapService;
 		this.tripService = tripService;
@@ -164,32 +159,8 @@ public class RoundCompletionService {
             throw new IllegalStateException("Scramble event has no assigned teams");
         }
 
-        for (RoundTeam team : teams) {
-            if (team.getScrambleTotalScore() != null) {
-                continue;
-            }
-
-            List<TeamHoleScore> holeScores =
-                    teamHoleScoreRepository.findByRoundTeam_IdOrderByHoleNumberAsc(team.getId());
-
-            if (holeScores.size() != 18) {
-                throw new IllegalStateException(
-                        "Scramble event requires 18 team hole scores for teamId=" + team.getId()
-                );
-            }
-
-            for (int holeNumber = 1; holeNumber <= 18; holeNumber++) {
-                final int expectedHole = holeNumber;
-                boolean found = holeScores.stream()
-                        .anyMatch(h -> h.getHoleNumber() != null && h.getHoleNumber() == expectedHole);
-
-                if (!found) {
-                    throw new IllegalStateException(
-                            "Scramble teamId=" + team.getId()
-                                    + " is missing hole score for hole " + holeNumber
-                    );
-                }
-            }
+        if (roundScoreReadinessService.calculateMissingScrambleTeamScoreCount(round, teams) > 0) {
+            throw new IllegalStateException("Scramble event requires complete team scores in the selected scoring mode.");
         }
     }
 
