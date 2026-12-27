@@ -15,6 +15,7 @@ import com.myrtletrip.round.exceptionmodel.repository.RoundTeamExceptionReposito
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
+import com.myrtletrip.trip.service.TripEditingGuardService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,19 +34,22 @@ public class RoundTeamExceptionService {
     private final RoundTeamPlayerRepository roundTeamPlayerRepository;
     private final PlayerRepository playerRepository;
     private final RoundTeamExceptionRepository exceptionRepository;
+    private final TripEditingGuardService tripEditingGuardService;
 
     public RoundTeamExceptionService(
             RoundRepository roundRepository,
             RoundTeamRepository roundTeamRepository,
             RoundTeamPlayerRepository roundTeamPlayerRepository,
             PlayerRepository playerRepository,
-            RoundTeamExceptionRepository exceptionRepository
+            RoundTeamExceptionRepository exceptionRepository,
+            TripEditingGuardService tripEditingGuardService
     ) {
         this.roundRepository = roundRepository;
         this.roundTeamRepository = roundTeamRepository;
         this.roundTeamPlayerRepository = roundTeamPlayerRepository;
         this.playerRepository = playerRepository;
         this.exceptionRepository = exceptionRepository;
+        this.tripEditingGuardService = tripEditingGuardService;
     }
 
     @Transactional(readOnly = true)
@@ -66,7 +70,7 @@ public class RoundTeamExceptionService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Exception request is required.");
         }
 
-        Round round = requireRound(roundId);
+        Round round = requireEditableRound(roundId);
         RoundTeam targetTeam = requireTeamForRound(roundId, request.getRoundTeamId());
         RoundTeamExceptionType exceptionType = request.getExceptionType();
         if (exceptionType == null) {
@@ -91,6 +95,7 @@ public class RoundTeamExceptionService {
 
     @Transactional
     public void deactivateException(Long roundId, Long exceptionId) {
+        requireEditableRound(roundId);
         RoundTeamException exception = exceptionRepository.findById(exceptionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team exception not found: " + exceptionId));
         if (exception.getRound() == null || exception.getRound().getId() == null || !exception.getRound().getId().equals(roundId)) {
@@ -116,6 +121,18 @@ public class RoundTeamExceptionService {
                 teamId,
                 RoundTeamExceptionType.EXTRA_SHOT_ROTATION
         );
+    }
+
+    private Round requireEditableRound(Long roundId) {
+        // Serialize changes with round finalization, which locks the same row.
+        Round round = roundRepository.findByIdForUpdate(roundId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Round not found: " + roundId));
+        if (Boolean.TRUE.equals(round.getFinalized())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Team exceptions cannot be changed after the round is finalized.");
+        }
+        tripEditingGuardService.assertStructureEditable(round.getTrip());
+        return round;
     }
 
     private Round requireRound(Long roundId) {

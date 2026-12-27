@@ -166,9 +166,8 @@ public class StrokesPerDayReadModelService {
 
         RoundTee defaultTee = round.getDefaultRoundTee();
         String playerGender = player == null ? "M" : normalizeGender(player.getGender());
-        dto.setStandardCourseHandicap(RoundTeeSnapshot.female(playerGender)
-                ? courseHandicapService.calculateCourseHandicap(tripIndex, defaultTee, playerGender)
-                : courseHandicapService.calculateCourseHandicap(tripIndex, defaultTee));
+        boolean scratch = Boolean.FALSE.equals(trip.getHandicapsEnabled());
+        dto.setStandardCourseHandicap(scratch ? 0 : courseHandicapService.calculateCourseHandicap(tripIndex, defaultTee, playerGender));
         dto.setAlternateCourseHandicap(null);
         dto.setStandardTeeSelected(false);
         dto.setAlternateTeeSelected(false);
@@ -190,14 +189,10 @@ public class StrokesPerDayReadModelService {
             dto.setSelectedSlope(resolveSlopeForGender(selectedTee, playerGender));
             dto.setSelectedYardage(sumYardage(selectedTee));
 
-            Integer selectedCourseHandicap = calculateCourseHandicap(
-                    tripIndex,
-                    resolveCourseRatingForGender(selectedTee, playerGender),
-                    resolveSlopeForGender(selectedTee, playerGender),
-                    resolveParForGender(selectedTee, playerGender)
-            );
-            dto.setSelectedCourseHandicap(selectedCourseHandicap);
-            dto.setSelectedPlayingHandicap(calculatePlayingHandicap(selectedCourseHandicap, round.getHandicapPercent()));
+            dto.setSelectedCourseHandicap(scratch ? 0
+                    : courseHandicapService.calculateCourseHandicap(tripIndex, selectedTee, playerGender));
+            dto.setSelectedPlayingHandicap(scratch ? 0
+                    : courseHandicapService.calculatePlayingHandicap(tripIndex, selectedTee, playerGender, round.getHandicapPercent()));
 
             if (defaultTee != null && defaultTee.getId() != null && defaultTee.getId().equals(selectedTee.getId())) {
                 dto.setStandardTeeSelected(true);
@@ -213,7 +208,7 @@ public class StrokesPerDayReadModelService {
             }
         }
 
-        dto.setEligibleTeeOptions(buildEligibleTeeOptions(round, playerGender, tripIndex, round.getHandicapPercent(), selectedTee));
+        dto.setEligibleTeeOptions(buildEligibleTeeOptions(round, playerGender, tripIndex, round.getHandicapPercent(), selectedTee, scratch));
 
         return dto;
     }
@@ -223,7 +218,7 @@ public class StrokesPerDayReadModelService {
                                                                          String playerGender,
                                                                          BigDecimal tripIndex,
                                                                          Integer handicapPercent,
-                                                                         RoundTee selectedTee) {
+                                                                         RoundTee selectedTee, boolean scratch) {
         List<StrokesPerDayTeeOptionResponse> result = new ArrayList<>();
         if (round == null || round.getId() == null) {
             return result;
@@ -239,8 +234,8 @@ public class StrokesPerDayReadModelService {
             Integer slope = resolveSlopeForGender(roundTee, playerGender);
             Integer parTotal = resolveParForGender(roundTee, playerGender);
             Integer yardage = sumYardage(roundTee);
-            Integer courseHandicap = calculateCourseHandicap(tripIndex, courseRating, slope, parTotal);
-            Integer playingHandicap = calculatePlayingHandicap(courseHandicap, handicapPercent);
+            Integer courseHandicap = scratch ? 0 : courseHandicapService.calculateCourseHandicap(tripIndex, roundTee, playerGender);
+            Integer playingHandicap = scratch ? 0 : courseHandicapService.calculatePlayingHandicap(tripIndex, roundTee, playerGender, handicapPercent);
 
             StrokesPerDayTeeOptionResponse option = new StrokesPerDayTeeOptionResponse();
             option.setRoundTeeId(roundTee.getId());
@@ -299,22 +294,6 @@ public class StrokesPerDayReadModelService {
 
     private Integer resolveParForGender(RoundTee roundTee, String gender) {
         return RoundTeeSnapshot.par(roundTee, gender);
-    }
-
-    private Integer calculateCourseHandicap(BigDecimal handicapIndex,
-                                            BigDecimal courseRating,
-                                            Integer slope,
-                                            Integer parTotal) {
-        if (handicapIndex == null || courseRating == null || slope == null || parTotal == null) {
-            return null;
-        }
-
-        BigDecimal courseHandicap = handicapIndex
-                .multiply(BigDecimal.valueOf(slope))
-                .divide(BigDecimal.valueOf(113), 10, RoundingMode.HALF_UP)
-                .add(courseRating.subtract(BigDecimal.valueOf(parTotal)));
-
-        return courseHandicap.setScale(0, RoundingMode.HALF_UP).intValue();
     }
 
     private String formatCourseRating(BigDecimal value) {
@@ -407,22 +386,6 @@ public class StrokesPerDayReadModelService {
             return "In Progress";
         }
         return "Planning";
-    }
-
-    private Integer calculatePlayingHandicap(Integer courseHandicap, Integer handicapPercent) {
-        if (courseHandicap == null) {
-            return null;
-        }
-
-        int percent = handicapPercent == null ? 100 : handicapPercent;
-        if (percent < 0) {
-            percent = 0;
-        }
-        if (percent > 100) {
-            percent = 100;
-        }
-
-        return (int) Math.round(courseHandicap * (percent / 100.0));
     }
 
     private BigDecimal calculateTripIndexForDailyHandicaps(TripPlayer tripPlayer, Trip trip, Round round) {

@@ -70,45 +70,43 @@ public class RoundHandicapService {
     public Integer calculateCourseHandicap(Scorecard scorecard, String handicapGroupCode) {
         if (scorecard == null) throw new IllegalArgumentException("scorecard is required");
         RoundTee roundTee = roundTeeResolver.resolve(scorecard);
-
         BigDecimal tripIndex = calculateTripIndex(scorecard, handicapGroupCode);
-        if (tripIndex == null) return null;
-
+        if (scratch(scorecard)) return 0;
         String gender = scorecard.getPlayer() == null ? "M" : scorecard.getPlayer().getGender();
         return courseHandicapService.calculateCourseHandicap(tripIndex, roundTee, gender);
     }
 
     public Integer calculatePlayingHandicap(Scorecard scorecard, String handicapGroupCode) {
-        Integer courseHandicap = calculateCourseHandicap(scorecard, handicapGroupCode);
-        if (courseHandicap == null) return null;
-
-        Round round = scorecard.getRound();
-        if (round == null) throw new IllegalArgumentException("scorecard.round is required");
-
-        int handicapPercent = normalizeHandicapPercent(round.getHandicapPercent());
-        return (int) Math.round(courseHandicap * (handicapPercent / 100.0));
+        if (scorecard == null) throw new IllegalArgumentException("scorecard is required");
+        RoundTee tee = roundTeeResolver.resolve(scorecard);
+        BigDecimal tripIndex = calculateTripIndex(scorecard, handicapGroupCode);
+        if (scratch(scorecard)) return 0;
+        String gender = scorecard.getPlayer() == null ? "M" : scorecard.getPlayer().getGender();
+        return courseHandicapService.calculatePlayingHandicap(tripIndex, tee, gender,
+                scorecard.getRound().getHandicapPercent());
     }
 
     public void populateCurrentHandicaps(Scorecard scorecard, String handicapGroupCode) {
         if (scorecard == null) throw new IllegalArgumentException("scorecard is required");
-
-        if (scorecard.getPlayer() != null && RoundTeeSnapshot.female(scorecard.getPlayer().getGender())) {
-            RoundTeeSnapshot.requireScoringSnapshot(roundTeeResolver.resolve(scorecard), scorecard.getPlayer().getGender());
+        RoundTee tee = roundTeeResolver.resolve(scorecard);
+        String gender = scorecard.getPlayer() == null ? "M" : scorecard.getPlayer().getGender();
+        if (RoundTeeSnapshot.female(gender)) {
+            RoundTeeSnapshot.requireScoringSnapshot(tee, gender);
         }
-        Integer courseHandicap = calculateCourseHandicap(scorecard, handicapGroupCode);
-        scorecard.setCourseHandicap(courseHandicap);
 
-        if (courseHandicap == null) {
-            scorecard.setPlayingHandicap(null);
+        // Calculate both values from the same index and frozen tee.
+        BigDecimal tripIndex = calculateTripIndex(scorecard, handicapGroupCode);
+        if (scratch(scorecard)) {
+            scorecard.setCourseHandicap(0);
+            scorecard.setPlayingHandicap(0);
             return;
         }
-
-        scorecard.setPlayingHandicap(calculatePlayingHandicap(scorecard, handicapGroupCode));
+        scorecard.setCourseHandicap(courseHandicapService.calculateCourseHandicap(tripIndex, tee, gender));
+        scorecard.setPlayingHandicap(courseHandicapService.calculatePlayingHandicap(tripIndex, tee, gender,
+                scorecard.getRound().getHandicapPercent()));
     }
 
-    private int normalizeHandicapPercent(Integer handicapPercent) {
-        if (handicapPercent == null) return 100;
-        if (handicapPercent < 0 || handicapPercent > 100) throw new IllegalArgumentException("handicapPercent must be between 0 and 100");
-        return handicapPercent;
+    private boolean scratch(Scorecard scorecard) {
+        return Boolean.FALSE.equals(scorecard.getRound().getTrip().getHandicapsEnabled());
     }
 }
