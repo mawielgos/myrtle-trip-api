@@ -5,6 +5,7 @@ import com.myrtletrip.event.dto.RoundEventResultResponse;
 import com.myrtletrip.event.dto.RoundEventSnapshotRow;
 import com.myrtletrip.event.dto.RoundEventsResultResponse;
 import com.myrtletrip.event.entity.RoundEvent;
+import com.myrtletrip.handicap.service.CompetitionHandicap;
 import com.myrtletrip.event.model.RoundEventType;
 import com.myrtletrip.games.dto.RoundGameResult;
 import com.myrtletrip.games.dto.TeamGameResult;
@@ -50,7 +51,13 @@ public class RoundEventResultService {
                 if (data == null) {
                     data = roundScoringDataService.build(event.getRound());
                 }
-                eventResult = scoreIndividualEvent(event, data);
+                if (CompetitionHandicap.differentFromPrimary(event)) {
+                    RoundScoringData sideData = roundScoringDataService.build(event.getRound());
+                    roundScoringDataService.applyCompetitionAllowance(sideData, event);
+                    eventResult = scoreIndividualEvent(event, sideData);
+                } else {
+                    eventResult = scoreIndividualEvent(event, data);
+                }
             } else {
                 RoundGameResult teamResult = roundGameScoringService.getRoundResult(roundId, event.getEventType());
                 eventResult = scoreTeamEvent(event, teamResult);
@@ -90,6 +97,7 @@ public class RoundEventResultService {
         result.setPlayerId(player.getPlayerId());
         result.setPlayerName(player.getPlayerName());
         result.setGrossTotal(totalGross(player));
+        result.setPlayingHandicap(player.getPlayingHandicap());
         result.setNetTotal(totalNet(player));
         return result;
     }
@@ -261,6 +269,7 @@ public class RoundEventResultService {
         response.setEventType(event.getEventType());
         response.setEventName(event.getEventName());
         response.setEventOrder(event.getEventOrder());
+        response.setHandicapPercent(CompetitionHandicap.eventAllowance(event));
         return response;
     }
 }

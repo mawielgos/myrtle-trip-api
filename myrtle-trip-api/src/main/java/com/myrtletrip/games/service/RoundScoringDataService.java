@@ -1,5 +1,7 @@
 package com.myrtletrip.games.service;
 
+import com.myrtletrip.event.entity.RoundEvent;
+import com.myrtletrip.handicap.service.CompetitionHandicap;
 import com.myrtletrip.games.model.PlayerHoleScoringData;
 import com.myrtletrip.games.model.PlayerScoringData;
 import com.myrtletrip.games.model.RoundScoringData;
@@ -91,6 +93,37 @@ public class RoundScoringDataService {
         }
 
         throw new IllegalStateException("No teams or playing groups assigned for round " + round.getId());
+    }
+
+    /** Only changes the transient event scoring view, never the primary scorecard. */
+    public void applyCompetitionAllowance(RoundScoringData data, RoundEvent event) {
+        if (!CompetitionHandicap.differentFromPrimary(event)) return;
+        Map<Long, Scorecard> cards = new HashMap<>();
+        for (Scorecard card : scorecardRepository.findByRound_Id(data.getRoundId())) {
+            cards.put(card.getId(), card);
+        }
+        for (TeamScoringData team : data.getTeams()) {
+            for (PlayerScoringData player : team.getPlayers()) {
+                Scorecard card = cards.get(player.getScorecardId());
+                if (card == null) throw new IllegalStateException("Missing scorecard for competition scoring.");
+                Integer playing = CompetitionHandicap.playingHandicap(card, CompetitionHandicap.eventAllowance(event));
+                player.setPlayingHandicap(playing);
+                if (playing == null) continue;
+                RoundTee tee = roundTeeResolver.resolve(card);
+                String gender = card.getPlayer() == null ? "M" : card.getPlayer().getGender();
+                Map<Integer, Integer> strokeIndexes = new HashMap<>();
+                for (RoundTeeHole hole : roundTeeHoleRepository.findByRoundTee_IdOrderByHoleNumberAsc(tee.getId())) {
+                    strokeIndexes.put(hole.getHoleNumber(), RoundTeeSnapshot.strokeIndex(hole, gender));
+                }
+                for (PlayerHoleScoringData hole : player.getHoles()) {
+                    // A missing primary net is an unplayed or ineligible hole, not a score.
+                    if (hole.getNet() == null || hole.getGross() == null) continue;
+                    Integer strokeIndex = strokeIndexes.get(hole.getHoleNumber());
+                    if (strokeIndex == null) throw new IllegalStateException("Missing saved stroke index for competition scoring.");
+                    hole.setNet(hole.getGross() - HoleHandicapAllocation.strokesReceived(playing, strokeIndex));
+                }
+            }
+        }
     }
 
     /**

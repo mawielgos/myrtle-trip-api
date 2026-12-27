@@ -111,7 +111,7 @@ class TripTournamentServiceTest {
     @Test
     void saveTournamentSetup_shouldRejectCompletedTripOutsideCorrectionMode() {
         Trip trip = trip(10L, TripStatus.COMPLETE, false, 5);
-        when(tripRepository.findById(10L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(trip));
 
         IllegalStateException error = assertThrows(
                 IllegalStateException.class,
@@ -122,6 +122,23 @@ class TripTournamentServiceTest {
                 "Tournament setup cannot be changed after the trip is complete unless Correction Mode is enabled.",
                 error.getMessage()
         );
+        verify(tripTournamentRepository, never()).save(any());
+    }
+
+    @Test
+    void saveTournamentSetup_rejectsAllowanceChangesAfterStart() {
+        Trip trip = trip(10L, TripStatus.IN_PROGRESS, false, 3);
+        TripTournament tournament = new TripTournament();
+        tournament.setTrip(trip);
+        tournament.setLowNetHandicapPercent(80);
+        when(tripRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(trip));
+        when(tripPlannedRoundRepository.findByTripOrderByRoundNumberAsc(trip)).thenReturn(List.of());
+        when(tripTournamentRepository.findByTrip_Id(10L)).thenReturn(Optional.of(tournament));
+        SaveTripTournamentSetupRequest request = new SaveTripTournamentSetupRequest();
+        request.setEnabled(false);
+        request.setLowNetHandicapPercent(85);
+        assertThrows(IllegalStateException.class, () -> service.saveTournamentSetup(10L, request));
+        assertEquals(80, tournament.getLowNetHandicapPercent());
         verify(tripTournamentRepository, never()).save(any());
     }
 
@@ -140,10 +157,11 @@ class TripTournamentServiceTest {
         request.setLowNetEnabled(true);
         request.setLowGrossEnabled(true);
         request.setLowNetName(" Net Cup ");
+        request.setLowNetHandicapPercent(80);
         request.setLowGrossName(" Gross Cup ");
         request.setIncludedPlannedRoundIds(List.of(102L, 101L));
 
-        when(tripRepository.findById(10L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(trip));
         when(tripPlannedRoundRepository.findByTripOrderByRoundNumberAsc(trip))
                 .thenReturn(List.of(round1, round2, round3));
         when(tripTournamentRepository.findByTrip_Id(10L)).thenReturn(Optional.empty());
@@ -162,6 +180,8 @@ class TripTournamentServiceTest {
         assertTrue(saved.getLowNetEnabled());
         assertTrue(saved.getLowGrossEnabled());
         assertEquals("Net Cup", saved.getLowNetName());
+        assertEquals(80, saved.getLowNetHandicapPercent());
+        assertEquals(80, response.getLowNetHandicapPercent());
         assertEquals("Gross Cup", saved.getLowGrossName());
         assertEquals(2, saved.getRounds().size());
         assertEquals(round2, saved.getRounds().get(0).getPlannedRound());

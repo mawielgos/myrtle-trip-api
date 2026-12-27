@@ -1,6 +1,7 @@
 package com.myrtletrip.games.service;
 
 import com.myrtletrip.event.entity.RoundEvent;
+import com.myrtletrip.handicap.service.CompetitionHandicap;
 import com.myrtletrip.event.model.RoundEventType;
 import com.myrtletrip.event.service.RoundEventService;
 import com.myrtletrip.games.dto.RoundGameResult;
@@ -48,7 +49,7 @@ public class RoundGameScoringService {
     @Transactional(readOnly = true)
     public RoundGameResult getRoundResult(Long roundId) {
         Round round = loadRound(roundId);
-        RoundEvent event = resolvePrimaryTeamOrFallbackEvent(round);
+        RoundEvent event = resolveEvent(round, null);
         return getRoundResult(buildEventScoringContext(round, event));
     }
 
@@ -74,16 +75,15 @@ public class RoundGameScoringService {
 
     @Transactional
     public RoundGameResult recalculateRound(Long roundId) {
-        Round round = loadRound(roundId);
-        RoundEvent event = resolvePrimaryTeamOrFallbackEvent(round);
-        return recalculateRound(buildEventScoringContext(round, event));
+        return recalculateRound(roundId, null);
     }
 
     @Transactional
     public RoundGameResult recalculateRound(Long roundId, RoundEventType eventType) {
         Round round = loadRound(roundId);
-        RoundEvent event = resolveEvent(round, eventType);
-        return recalculateRound(buildEventScoringContext(round, event));
+        List<RoundEvent> events = roundEventService.findActiveEventsForRound(round.getId());
+        RoundEvent event = resolveEvent(round, eventType, events);
+        return recalculateRound(buildEventScoringContext(round, event), hasTeamUsingHoleFlags(events));
     }
 
     /**
@@ -98,18 +98,28 @@ public class RoundGameScoringService {
         Round round = loadRound(roundId);
         tripEditingGuardService.assertCorrectionAllowedForRound(round);
 
+        List<RoundEvent> events = roundEventService.findActiveEventsForRound(round.getId());
+        boolean teamUsesHoleFlags = hasTeamUsingHoleFlags(events);
         List<RoundGameResult> results = new ArrayList<RoundGameResult>();
-        for (RoundEvent event : roundEventService.findActiveEventsForRound(round.getId())) {
-            results.add(recalculateRound(buildEventScoringContext(round, event)));
+        for (RoundEvent event : events) {
+            results.add(recalculateRound(buildEventScoringContext(round, event), teamUsesHoleFlags));
         }
         return results;
     }
 
-    private RoundGameResult recalculateRound(EventScoringContext context) {
+    private boolean hasTeamUsingHoleFlags(List<RoundEvent> events) {
+        return events.stream().anyMatch(event -> event != null && event.getEventType() != null
+                && event.getEventType().isTeamEvent() && event.getEventType().usesNet());
+    }
+
+    private RoundGameResult recalculateRound(EventScoringContext context, boolean teamUsesHoleFlags) {
         tripEditingGuardService.assertCorrectionAllowedForRound(context.getRound());
 
-        usedHoleScoreService.clearUsedHoleScoreFlags(context);
-
+        // Only preserve markers when an active team game owns them.
+        // Individual-only rounds must still clear any stale team markers.
+        if (!context.isIndividualEvent() || !teamUsesHoleFlags) {
+            usedHoleScoreService.clearUsedHoleScoreFlags(context);
+        }
         if (context.isIndividualEvent()) {
             return individualStrokePlayResultService.createResult(context.getScoringData());
         }
@@ -130,6 +140,9 @@ public class RoundGameScoringService {
         RoundEventType eventType = event == null ? RoundEventType.fromLegacyRoundFormat(round.getFormat()) : event.getEventType();
         RoundScoringData data = roundScoringDataService.build(round);
         applyEventFormat(data, eventType);
+        if (CompetitionHandicap.differentFromPrimary(event)) {
+            roundScoringDataService.applyCompetitionAllowance(data, event);
+        }
         if (eventType == RoundEventType.TEAM_MIDDLE_MAN) {
             roundScoringDataService.addMiddleManWithdrawalPars(data);
         }
@@ -148,8 +161,7 @@ public class RoundGameScoringService {
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
     }
 
-    private RoundEvent resolvePrimaryTeamOrFallbackEvent(Round round) {
-        List<RoundEvent> events = roundEventService.findActiveEventsForRound(round.getId());
+    private RoundEvent resolvePrimaryTeamOrFallbackEvent(List<RoundEvent> events) {
         for (RoundEvent event : events) {
             if (event != null && event.getEventType() != null && event.getEventType().isTeamEvent()) {
                 return event;
@@ -162,11 +174,14 @@ public class RoundGameScoringService {
     }
 
     private RoundEvent resolveEvent(Round round, RoundEventType requestedEventType) {
+        return resolveEvent(round, requestedEventType, roundEventService.findActiveEventsForRound(round.getId()));
+    }
+
+    private RoundEvent resolveEvent(Round round, RoundEventType requestedEventType, List<RoundEvent> events) {
         if (requestedEventType == null) {
-            return resolvePrimaryTeamOrFallbackEvent(round);
+            return resolvePrimaryTeamOrFallbackEvent(events);
         }
 
-        List<RoundEvent> events = roundEventService.findActiveEventsForRound(round.getId());
         for (RoundEvent event : events) {
             if (event != null && requestedEventType == event.getEventType()) {
                 return event;

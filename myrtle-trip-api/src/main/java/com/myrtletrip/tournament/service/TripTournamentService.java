@@ -32,6 +32,11 @@ public class TripTournamentService {
     }
 
     @Transactional(readOnly = true)
+    public Integer getLowNetHandicapPercent(Long tripId) {
+        return readModelService.getLowNetHandicapPercent(tripId);
+    }
+
+    @Transactional(readOnly = true)
     public String getTournamentName(Long tripId) {
         return readModelService.getTournamentName(tripId);
     }

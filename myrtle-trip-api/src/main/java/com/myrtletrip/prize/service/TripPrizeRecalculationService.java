@@ -199,6 +199,24 @@ public class TripPrizeRecalculationService {
             return buildWinningsFromUnits(trip, schedule, round, buildIndividualRoundUnits(round, true));
         }
 
+        if (eventType == RoundEventType.INDIVIDUAL_LOW_NET && round.isCompetitionAllowancesEnabled()) {
+            // Same event-specific scores and ranks used by the round results read model.
+            List<PrizeUnit> units = new ArrayList<>();
+            RoundGameResult result = roundGameScoringService.getRoundResult(round.getId(), eventType);
+            for (TeamGameResult player : result.getTeams()) {
+                if (player.getPlacement() == null || player.getTotalNet() == null || player.getTeamId() == null) continue;
+                PrizeUnit unit = new PrizeUnit();
+                unit.rank = player.getPlacement();
+                unit.sourceName = player.getTeamName();
+                unit.sourceId = player.getTeamId();
+                PrizeRecipient recipient = new PrizeRecipient();
+                recipient.playerId = player.getTeamId();
+                unit.recipients.add(recipient);
+                units.add(unit);
+            }
+            return buildWinningsFromUnits(trip, schedule, round, units);
+        }
+
         if (eventType == RoundEventType.INDIVIDUAL_LOW_NET
                 || (schedule.getResultScope() != null && "PLAYER".equals(schedule.getResultScope().name()))) {
             return buildWinningsFromUnits(trip, schedule, round, buildIndividualRoundUnits(round, false));

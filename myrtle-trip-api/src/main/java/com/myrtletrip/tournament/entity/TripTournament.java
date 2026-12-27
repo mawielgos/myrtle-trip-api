@@ -36,6 +36,12 @@ public class TripTournament {
     @Column(name = "low_net_enabled", nullable = false)
     private Boolean lowNetEnabled = true;
 
+    @Column(name = "low_net_handicap_percent", nullable = false)
+    private Integer lowNetHandicapPercent = 100;
+
+    public Integer getLowNetHandicapPercent() { return lowNetHandicapPercent; }
+    public void setLowNetHandicapPercent(Integer value) { lowNetHandicapPercent = value; }
+
     @Column(name = "low_gross_enabled", nullable = false)
     private Boolean lowGrossEnabled = false;
 

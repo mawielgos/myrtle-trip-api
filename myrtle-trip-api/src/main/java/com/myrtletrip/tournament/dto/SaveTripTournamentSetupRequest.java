@@ -8,6 +8,9 @@ public class SaveTripTournamentSetupRequest {
     private String name;
     private String standingsLabel;
     private Boolean lowNetEnabled;
+    private Integer lowNetHandicapPercent;
+    public Integer getLowNetHandicapPercent() { return lowNetHandicapPercent; }
+    public void setLowNetHandicapPercent(Integer value) { lowNetHandicapPercent = value; }
     private Boolean lowGrossEnabled;
     private String lowNetName;
     private String lowGrossName;

@@ -48,6 +48,16 @@ public class TripTournamentReadModelService {
         return toResponse(trip, tournament);
     }
 
+    public Integer getLowNetHandicapPercent(Long tripId) {
+        return tripTournamentRepository.findByTrip_Id(tripId)
+                .map(TripTournament::getLowNetHandicapPercent).orElse(100);
+    }
+
+    static boolean allowanceLocked(Trip trip) {
+        return Boolean.TRUE.equals(trip.getInitialized()) || TripStatus.IN_PROGRESS.equals(trip.getStatus())
+                || TripStatus.COMPLETE.equals(trip.getStatus());
+    }
+
     public String getTournamentName(Long tripId) {
         TripTournament tournament = tripTournamentRepository.findByTrip_Id(tripId).orElse(null);
         if (tournament == null || tournament.getName() == null || tournament.getName().isBlank()) {
@@ -98,6 +108,9 @@ public class TripTournamentReadModelService {
         TripTournamentSetupResponse response = new TripTournamentSetupResponse();
         response.setTripId(trip.getId());
         response.setReadOnly(isReadOnly(trip));
+        response.setAllowanceReadOnly(allowanceLocked(trip));
+        response.setLowNetHandicapPercent(tournament == null || tournament.getLowNetHandicapPercent() == null
+                ? 100 : tournament.getLowNetHandicapPercent());
 
         boolean enabled = tournament != null && Boolean.TRUE.equals(tournament.getEnabled());
         response.setTournamentId(tournament != null ? tournament.getId() : null);

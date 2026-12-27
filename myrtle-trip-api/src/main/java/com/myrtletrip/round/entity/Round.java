@@ -41,6 +41,10 @@ public class Round {
     @Column(name = "handicap_percent", nullable = false)
     private Integer handicapPercent = 100;
 
+    // Existing rounds continue to use their originally saved single net score.
+    @Column(name = "competition_allowances_enabled", nullable = false)
+    private boolean competitionAllowancesEnabled;
+
     @Column(name = "finalized", nullable = false)
     private Boolean finalized = false;
 
@@ -91,6 +95,9 @@ public class Round {
 
     public Integer getHandicapPercent() { return handicapPercent; }
     public void setHandicapPercent(Integer handicapPercent) { this.handicapPercent = handicapPercent; }
+
+    public boolean isCompetitionAllowancesEnabled() { return competitionAllowancesEnabled; }
+    public void setCompetitionAllowancesEnabled(boolean enabled) { competitionAllowancesEnabled = enabled; }
 
     public Boolean getFinalized() { return finalized; }
     public void setFinalized(Boolean finalized) { this.finalized = finalized; }

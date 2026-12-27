@@ -118,7 +118,7 @@ class TripInitializationServiceTest {
 
     @Test
     void initializeTrip_shouldRejectMissingTrip() {
-        when(tripRepository.findById(41L)).thenReturn(Optional.empty());
+        when(tripRepository.findByIdForUpdate(41L)).thenReturn(Optional.empty());
 
         IllegalArgumentException ex = assertThrows(
                 IllegalArgumentException.class,
@@ -132,7 +132,7 @@ class TripInitializationServiceTest {
     void initializeTrip_shouldRejectAlreadyInitializedTrip() {
         Trip trip = trip(false, TripStatus.PLANNING);
         trip.setInitialized(true);
-        when(tripRepository.findById(42L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(trip));
 
         IllegalStateException ex = assertThrows(
                 IllegalStateException.class,
@@ -146,7 +146,7 @@ class TripInitializationServiceTest {
     @Test
     void initializeTrip_shouldRequirePlayersBeforeValidationAndRoundCreation() {
         Trip trip = trip(false, TripStatus.PLANNING);
-        when(tripRepository.findById(43L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(43L)).thenReturn(Optional.of(trip));
         when(tripPlayerRepository.findByTrip(trip)).thenReturn(List.of());
 
         IllegalStateException ex = assertThrows(
@@ -162,7 +162,7 @@ class TripInitializationServiceTest {
     void initializeTrip_shouldRequirePlannedRoundsAfterTripStartValidation() throws Exception {
         Trip trip = trip(false, TripStatus.PLANNING);
         TripPlayer player = new TripPlayer();
-        when(tripRepository.findById(44L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(44L)).thenReturn(Optional.of(trip));
         when(tripPlayerRepository.findByTrip(trip)).thenReturn(List.of(player));
         when(tripPlannedRoundRepository.findByTripOrderByRoundNumberAsc(trip)).thenReturn(List.of());
 

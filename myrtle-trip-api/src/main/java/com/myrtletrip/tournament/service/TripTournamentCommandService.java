@@ -1,6 +1,7 @@
 package com.myrtletrip.tournament.service;
 
 import com.myrtletrip.tournament.dto.SaveTripTournamentSetupRequest;
+import com.myrtletrip.handicap.service.CourseHandicapService;
 import com.myrtletrip.tournament.dto.TripTournamentSetupResponse;
 import com.myrtletrip.tournament.entity.TripTournament;
 import com.myrtletrip.tournament.entity.TripTournamentRound;
@@ -98,6 +99,13 @@ public class TripTournamentCommandService {
             tournament = new TripTournament();
             tournament.setTrip(trip);
         }
+        int currentAllowance = CourseHandicapService.normalizeAllowance(tournament.getLowNetHandicapPercent());
+        int requestedAllowance = request.getLowNetHandicapPercent() == null ? currentAllowance
+                : CourseHandicapService.normalizeAllowance(request.getLowNetHandicapPercent());
+        if (requestedAllowance != currentAllowance && TripTournamentReadModelService.allowanceLocked(trip)) {
+            throw new IllegalStateException("Low Net tournament allowance is locked when the event starts.");
+        }
+        tournament.setLowNetHandicapPercent(requestedAllowance);
         tournament.setEnabled(enabled);
         tournament.setName(name);
         tournament.setStandingsLabel(standingsLabel);
@@ -171,7 +179,7 @@ public class TripTournamentCommandService {
     }
 
     private Trip loadTrip(Long tripId) {
-        return tripRepository.findById(tripId)
+        return tripRepository.findByIdForUpdate(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
     }
 

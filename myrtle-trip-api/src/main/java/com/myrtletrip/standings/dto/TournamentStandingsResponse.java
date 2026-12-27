@@ -11,6 +11,9 @@ public class TournamentStandingsResponse {
     private String standingsLabel;
     private String competitionType;
     private String competitionLabel;
+    private Integer handicapPercent;
+    public Integer getHandicapPercent() { return handicapPercent; }
+    public void setHandicapPercent(Integer value) { handicapPercent = value; }
     private Integer completedRounds;
     private Integer requiredRounds;
     private Boolean leaderboardFinal;

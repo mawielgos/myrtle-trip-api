@@ -10,10 +10,16 @@ public class TripTournamentSetupResponse {
     private String name;
     private String standingsLabel;
     private Boolean lowNetEnabled;
+    private Integer lowNetHandicapPercent;
+    public Integer getLowNetHandicapPercent() { return lowNetHandicapPercent; }
+    public void setLowNetHandicapPercent(Integer value) { lowNetHandicapPercent = value; }
     private Boolean lowGrossEnabled;
     private String lowNetName;
     private String lowGrossName;
     private Boolean readOnly;
+    private Boolean allowanceReadOnly;
+    public Boolean getAllowanceReadOnly() { return allowanceReadOnly; }
+    public void setAllowanceReadOnly(Boolean value) { allowanceReadOnly = value; }
     private List<TripTournamentRoundResponse> rounds = new ArrayList<TripTournamentRoundResponse>();
 
     public Long getTournamentId() { return tournamentId; }

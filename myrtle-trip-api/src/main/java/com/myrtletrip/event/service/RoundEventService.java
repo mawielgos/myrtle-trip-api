@@ -4,6 +4,8 @@ import com.myrtletrip.event.dto.RoundEventResponse;
 import com.myrtletrip.event.dto.SaveRoundEventsRequest;
 import com.myrtletrip.event.entity.RoundEvent;
 import com.myrtletrip.event.model.RoundEventType;
+import com.myrtletrip.handicap.service.CourseHandicapService;
+import com.myrtletrip.handicap.service.CompetitionHandicap;
 import com.myrtletrip.event.repository.RoundEventRepository;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.repository.RoundRepository;
@@ -67,6 +69,16 @@ public class RoundEventService {
         }
 
         validateRequestedEvents(request, round.getScrambleTeamSize());
+        if (round.isCompetitionAllowancesEnabled()) {
+            throw new IllegalStateException("Round competitions and allowances are locked when the event starts.");
+        }
+        // Legacy round setup has only one frozen Playing Handicap.
+        for (var item : request.getEvents()) {
+            if (item.getEventType().usesHandicap() && item.getHandicapPercent() != null
+                    && !item.getHandicapPercent().equals(round.getHandicapPercent())) {
+                throw new IllegalStateException("Existing rounds use one saved handicap allowance. Set separate allowances on a new planned event.");
+            }
+        }
 
         List<RoundEvent> existing = roundEventRepository.findByRound_IdOrderByEventOrderAsc(roundId);
         roundEventRepository.deleteAll(existing);
@@ -101,6 +113,7 @@ public class RoundEventService {
             }
 
             RoundEventType eventType = item.getEventType();
+            CourseHandicapService.normalizeAllowance(item.getHandicapPercent());
             if (!seen.add(eventType)) {
                 throw new IllegalArgumentException("Duplicate round event type: " + eventType);
             }
@@ -179,7 +192,7 @@ public class RoundEventService {
         response.setUsesNet(event.getUsesNet());
         response.setUsesTeams(event.getUsesTeams());
         response.setTeamSize(event.getTeamSize());
-        response.setHandicapPercent(event.getHandicapPercent());
+        response.setHandicapPercent(CompetitionHandicap.eventAllowance(event));
         if (event.getEventType() != null) {
             Integer teamSize = event.getTeamSize() != null ? event.getTeamSize() : event.getEventType().defaultTeamSize(null);
             response.setTeamBased(event.getEventType().isTeamEvent());

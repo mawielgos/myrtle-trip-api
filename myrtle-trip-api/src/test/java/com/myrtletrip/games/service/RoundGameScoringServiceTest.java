@@ -392,7 +392,10 @@ public class RoundGameScoringServiceTest {
         data.setFormat(RoundFormat.STROKE_PLAY);
         data.setTeams(new ArrayList<TeamScoringData>());
         when(roundScoringDataService.build(round)).thenReturn(data);
-        when(holeScoreRepository.findByScorecard_Round_Id(roundId)).thenReturn(new ArrayList<HoleScore>());
+        HoleScore staleScore = new HoleScore();
+        staleScore.setUsedInTeamGame(Boolean.TRUE);
+        List<HoleScore> staleScores = List.of(staleScore);
+        when(holeScoreRepository.findByScorecard_Round_Id(roundId)).thenReturn(staleScores);
 
         List<RoundGameResult> results = service.recalculateRoundEvents(roundId);
 
@@ -401,7 +404,76 @@ public class RoundGameScoringServiceTest {
         assertEquals(roundId, results.get(1).getRoundId());
         verify(roundScoringDataService, times(2)).build(round);
         verify(tripEditingGuardService, times(3)).assertCorrectionAllowedForRound(round);
-        verify(holeScoreRepository, times(2)).saveAll(new ArrayList<HoleScore>());
+        verify(holeScoreRepository, times(2)).saveAll(staleScores);
+        assertFalse(staleScore.getUsedInTeamGame());
+    }
+
+    @Test
+    void individualSideEvents_shouldPreserveTeamHoleFlagsRegardlessOfRecalculationOrder() {
+        Long roundId = 740L;
+        RoundRepository roundRepository = mock(RoundRepository.class);
+        RoundScoringDataService roundScoringDataService = mock(RoundScoringDataService.class);
+        ScorecardRepository scorecardRepository = mock(ScorecardRepository.class);
+        HoleScoreRepository holeScoreRepository = mock(HoleScoreRepository.class);
+        RoundEventService roundEventService = mock(RoundEventService.class);
+        TripEditingGuardService tripEditingGuardService = mock(TripEditingGuardService.class);
+
+        RoundGameScoringService service = new RoundGameScoringService(
+                roundRepository, roundScoringDataService,
+                new RoundGameScorerRegistry(List.of(new OneTwoThreeScorer())),
+                roundEventService, tripEditingGuardService,
+                new RoundIndividualStrokePlayResultService(),
+                new RoundTeamGameResultService(),
+                new RoundUsedHoleScoreService(scorecardRepository, holeScoreRepository)
+        );
+
+        Round round = mock(Round.class);
+        when(round.getId()).thenReturn(roundId);
+        when(round.getFormat()).thenReturn(RoundFormat.ONE_TWO_THREE);
+        when(roundRepository.findById(roundId)).thenReturn(Optional.of(round));
+        when(roundScoringDataService.build(round)).thenAnswer(invocation -> buildOneTwoThreeRoundData(roundId));
+
+        RoundEvent team = new RoundEvent();
+        team.setEventType(RoundEventType.TEAM_ONE_TWO_THREE);
+        RoundEvent lowNet = new RoundEvent();
+        lowNet.setEventType(RoundEventType.INDIVIDUAL_LOW_NET);
+        RoundEvent lowGross = new RoundEvent();
+        lowGross.setEventType(RoundEventType.INDIVIDUAL_LOW_GROSS);
+
+        List<Scorecard> scorecards = buildScorecards(roundId, 4);
+        List<HoleScore> allHoleScores = buildHoleScores(scorecards);
+        when(scorecardRepository.findByRound_Id(roundId)).thenReturn(scorecards);
+        when(holeScoreRepository.findByScorecard_Round_Id(roundId)).thenReturn(allHoleScores);
+        for (HoleScore holeScore : allHoleScores) {
+            when(holeScoreRepository.findByScorecard_IdAndHoleNumber(
+                    holeScore.getScorecard().getId(), holeScore.getHoleNumber()))
+                    .thenReturn(Optional.of(holeScore));
+        }
+
+        when(roundEventService.findActiveEventsForRound(roundId)).thenReturn(List.of(team, lowNet, lowGross));
+        assertEquals(3, service.recalculateRoundEvents(roundId).size());
+        assertOneTwoThreeUsedFlags(allHoleScores);
+
+        when(roundEventService.findActiveEventsForRound(roundId)).thenReturn(List.of(lowGross, lowNet, team));
+        assertEquals(3, service.recalculateRoundEvents(roundId).size());
+        assertOneTwoThreeUsedFlags(allHoleScores);
+
+        service.recalculateRound(roundId, RoundEventType.INDIVIDUAL_LOW_NET);
+        service.recalculateRound(roundId, RoundEventType.INDIVIDUAL_LOW_GROSS);
+        assertOneTwoThreeUsedFlags(allHoleScores);
+
+        // Once there is no active team game, individual recalculation must clear stale flags.
+        when(roundEventService.findActiveEventsForRound(roundId)).thenReturn(List.of(lowNet, lowGross));
+        service.recalculateRound(roundId, RoundEventType.INDIVIDUAL_LOW_NET);
+        assertTrue(allHoleScores.stream().noneMatch(HoleScore::getUsedInTeamGame));
+    }
+
+    private void assertOneTwoThreeUsedFlags(List<HoleScore> scores) {
+        for (HoleScore score : scores) {
+            long playerNumber = score.getScorecard().getId() - 1000L;
+            int holePattern = (score.getHoleNumber() - 1) % 3 + 1;
+            assertEquals(playerNumber <= holePattern, score.getUsedInTeamGame());
+        }
     }
 
     private PlayerScoringData buildIndividualPlayer(Long playerId, String name, int gross, int net) {

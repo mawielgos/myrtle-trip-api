@@ -118,7 +118,7 @@ public class TripRoundListService {
             response.setUsesNet(event.getUsesNet());
             response.setUsesTeams(event.getUsesTeams());
             response.setTeamSize(event.getTeamSize());
-            response.setHandicapPercent(event.getHandicapPercent());
+            response.setHandicapPercent(com.myrtletrip.handicap.service.CompetitionHandicap.eventAllowance(event));
             responses.add(response);
         }
 

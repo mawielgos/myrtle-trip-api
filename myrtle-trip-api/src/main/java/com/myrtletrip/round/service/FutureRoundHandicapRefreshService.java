@@ -119,11 +119,13 @@ public class FutureRoundHandicapRefreshService {
         for (Scorecard card : cards) {
             Integer previousCourse = card.getCourseHandicap();
             Integer previousPlaying = card.getPlayingHandicap();
+            var previousBasis = card.getHandicapBasis();
             // Use the established as-of-round-date formula and assigned tee. No tee snapshots,
             // groups, scores, score history, game results, standings, or prizes are rewritten.
             handicaps.populateCurrentHandicaps(card, groupCode);
             if (!Objects.equals(previousCourse, card.getCourseHandicap())
-                    || !Objects.equals(previousPlaying, card.getPlayingHandicap())) {
+                    || !Objects.equals(previousPlaying, card.getPlayingHandicap())
+                    || !Objects.equals(previousBasis, card.getHandicapBasis())) {
                 scorecards.save(card);
             }
         }

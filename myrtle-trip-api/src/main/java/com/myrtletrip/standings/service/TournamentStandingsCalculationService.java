@@ -1,6 +1,7 @@
 package com.myrtletrip.standings.service;
 
 import com.myrtletrip.player.entity.Player;
+import com.myrtletrip.handicap.service.CompetitionHandicap;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.repository.RoundRepository;
@@ -105,10 +106,17 @@ public class TournamentStandingsCalculationService {
             aggregateByPlayerId.put(player.getId(), aggregate);
         }
 
+        Integer tournamentAllowance = competitionType.isNet()
+                ? tripTournamentService.getLowNetHandicapPercent(tripId) : null;
+        // A single allowance label is not meaningful for legacy rounds.
+        if (competitionType.isNet() && !eligibleRounds.isEmpty()
+                && eligibleRounds.stream().allMatch(Round::isCompetitionAllowancesEnabled)) {
+            response.setHandicapPercent(Boolean.FALSE.equals(trip.getHandicapsEnabled()) ? 0 : tournamentAllowance);
+        }
         Integer leaderboardParTotal = 0;
         boolean leaderboardParVaries = false;
         for (Round round : eligibleRounds) {
-            RoundParSummary roundPar = addRoundScores(competitionType, aggregateByPlayerId, round);
+            RoundParSummary roundPar = addRoundScores(competitionType, aggregateByPlayerId, round, tournamentAllowance);
             Integer sharedPar = roundPar.sharedPar();
             leaderboardParTotal = leaderboardParTotal == null || sharedPar == null
                     ? null : leaderboardParTotal + sharedPar;
@@ -155,15 +163,17 @@ public class TournamentStandingsCalculationService {
 
     private RoundParSummary addRoundScores(TournamentCompetitionType competitionType,
                                           Map<Long, PlayerAggregate> aggregateByPlayerId,
-                                          Round round) {
+                                          Round round, Integer tournamentAllowance) {
         RoundParSummary roundPar = new RoundParSummary();
         List<Scorecard> scorecards = scorecardRepository.findByRound_Id(round.getId());
         Set<Long> complete = IndividualScoreEligibility.completedCards(
                 holeScoreRepository.findByScorecard_Round_Id(round.getId()), !competitionType.isNet());
 
         for (Scorecard scorecard : scorecards) {
-            Integer tournamentScore = competitionType.isNet() ? scorecard.getNetScore() : scorecard.getGrossScore();
-            if (tournamentScore == null || !IndividualScoreEligibility.qualifies(scorecard, complete)) {
+            if (!IndividualScoreEligibility.qualifies(scorecard, complete)) continue;
+            Integer tournamentScore = competitionType.isNet()
+                    ? CompetitionHandicap.netTotal(scorecard, tournamentAllowance) : scorecard.getGrossScore();
+            if (tournamentScore == null) {
                 continue;
             }
 

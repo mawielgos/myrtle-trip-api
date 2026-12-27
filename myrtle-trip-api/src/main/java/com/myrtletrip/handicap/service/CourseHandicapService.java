@@ -17,7 +17,7 @@ public class CourseHandicapService {
     }
 
     public Integer calculateCourseHandicap(BigDecimal handicapIndex, RoundTee roundTee, String gender) {
-        return round(numerator(handicapIndex, roundTee, gender), STANDARD_SLOPE);
+        return round(courseHandicapBasis(handicapIndex, roundTee, gender), STANDARD_SLOPE);
     }
 
     /**
@@ -27,16 +27,24 @@ public class CourseHandicapService {
      */
     public Integer calculatePlayingHandicap(BigDecimal handicapIndex, RoundTee roundTee,
                                             String gender, Integer handicapPercent) {
+        return playingHandicapFromBasis(courseHandicapBasis(handicapIndex, roundTee, gender), handicapPercent);
+    }
+
+    public static int normalizeAllowance(Integer handicapPercent) {
         int percent = handicapPercent == null ? 100 : handicapPercent;
         if (percent < 0 || percent > 100) {
-            throw new IllegalArgumentException("handicapPercent must be between 0 and 100");
+            throw new IllegalArgumentException("Handicap allowance must be between 0 and 100 percent.");
         }
-        BigDecimal numerator = numerator(handicapIndex, roundTee, gender);
+        return percent;
+    }
+
+    public static Integer playingHandicapFromBasis(BigDecimal numerator, Integer handicapPercent) {
+        int percent = normalizeAllowance(handicapPercent);
         return numerator == null ? null : round(numerator.multiply(BigDecimal.valueOf(percent)),
                 STANDARD_SLOPE.multiply(BigDecimal.valueOf(100)));
     }
 
-    private BigDecimal numerator(BigDecimal handicapIndex, RoundTee roundTee, String gender) {
+    public static BigDecimal courseHandicapBasis(BigDecimal handicapIndex, RoundTee roundTee, String gender) {
         if (handicapIndex == null || roundTee == null) return null;
         BigDecimal courseRating = RoundTeeSnapshot.rating(roundTee, gender);
         Integer slope = RoundTeeSnapshot.slope(roundTee, gender);
@@ -47,7 +55,7 @@ public class CourseHandicapService {
                 .add(courseRating.subtract(BigDecimal.valueOf(par)).multiply(STANDARD_SLOPE));
     }
 
-    private Integer round(BigDecimal numerator, BigDecimal denominator) {
+    private static Integer round(BigDecimal numerator, BigDecimal denominator) {
         if (numerator == null) return null;
         // WHS rounds .5 upwards. Signed plus handicaps are negative:
         // -1.5 becomes -1, while +1.5 becomes +2.

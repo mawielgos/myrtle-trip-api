@@ -6,6 +6,7 @@ import com.myrtletrip.round.entity.RoundTeam;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import jakarta.persistence.*;
+import java.math.BigDecimal;
 
 @Entity
 @Table(name = "scorecard")
@@ -36,6 +37,11 @@ public class Scorecard {
 
     @Column(name = "playing_handicap")
     private Integer playingHandicap;
+
+    // Exact Course Handicap numerator (CH * 113, before rounding).
+    // Freeze alongside CH/PH so independent competitions need no current index.
+    @Column(name = "handicap_basis", precision = 18, scale = 8)
+    private BigDecimal handicapBasis;
 
     @Column(name = "gross_score")
     private Integer grossScore;
@@ -111,6 +117,9 @@ public class Scorecard {
     public void setPlayingHandicap(Integer playingHandicap) {
         this.playingHandicap = playingHandicap;
     }
+
+    public BigDecimal getHandicapBasis() { return handicapBasis; }
+    public void setHandicapBasis(BigDecimal handicapBasis) { this.handicapBasis = handicapBasis; }
 
     public Integer getGrossScore() {
         return grossScore;

@@ -12,6 +12,7 @@ import com.myrtletrip.event.entity.RoundEvent;
 import com.myrtletrip.event.model.RoundEventType;
 import com.myrtletrip.event.repository.RoundEventRepository;
 import com.myrtletrip.handicap.service.RoundHandicapService;
+import com.myrtletrip.handicap.service.CourseHandicapService;
 import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.entity.RoundTeeHole;
@@ -93,7 +94,7 @@ public class TripStartInitializationService {
     @Transactional
     public void initializeTrip(Long tripId) throws Exception {
 
-        Trip trip = tripRepository.findById(tripId)
+        Trip trip = tripRepository.findByIdForUpdate(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
 
         if (Boolean.TRUE.equals(trip.getInitialized())) {
@@ -163,6 +164,7 @@ public class TripStartInitializationService {
             round.setScrambleTeamSize(resolveScrambleTeamSize(pr));
             round.setScrambleScoreEntryMode("TOTAL");
             round.setHandicapPercent(100);
+            round.setCompetitionAllowancesEnabled(true);
             round.setFinalized(false);
 
             round = roundRepository.save(round);
@@ -213,6 +215,17 @@ public class TripStartInitializationService {
             plannedEvents = legacyPlannedRoundEvents(plannedRound);
         }
 
+        // Scorecard PH, tee sheets and the detailed score grid represent the primary
+        // team competition; otherwise the individual net competition if present.
+        final List<TripPlannedRoundEvent> configuredEvents = plannedEvents;
+        TripPlannedRoundEvent primary = configuredEvents.stream()
+                .filter(e -> e.getEventType() != null && e.getEventType().isTeamEvent()).findFirst()
+                .orElseGet(() -> configuredEvents.stream()
+                        .filter(e -> e.getEventType() == RoundEventType.INDIVIDUAL_LOW_NET).findFirst().orElse(null));
+        if (primary != null && primary.getEventType().usesHandicap()) {
+            round.setHandicapPercent(CourseHandicapService.normalizeAllowance(primary.getHandicapPercent()));
+        }
+
         int defaultOrder = 1;
         for (TripPlannedRoundEvent plannedEvent : plannedEvents) {
             RoundEventType eventType = plannedEvent.getEventType();
@@ -236,7 +249,8 @@ public class TripStartInitializationService {
             event.setUsesNet(eventType.usesNet());
             event.setUsesTeams(eventType.isTeamEvent());
             event.setTeamSize(teamSize);
-            event.setHandicapPercent(plannedEvent.getHandicapPercent() == null ? round.getHandicapPercent() : plannedEvent.getHandicapPercent());
+            event.setHandicapPercent(eventType.usesHandicap()
+                    ? CourseHandicapService.normalizeAllowance(plannedEvent.getHandicapPercent()) : null);
             roundEventRepository.save(event);
             defaultOrder++;
         }

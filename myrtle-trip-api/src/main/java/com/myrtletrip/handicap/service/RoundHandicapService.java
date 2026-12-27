@@ -96,6 +96,10 @@ public class RoundHandicapService {
 
         // Calculate both values from the same index and frozen tee.
         BigDecimal tripIndex = calculateTripIndex(scorecard, handicapGroupCode);
+        if (scorecard.getRound().isCompetitionAllowancesEnabled()) {
+            scorecard.setHandicapBasis(scratch(scorecard) ? BigDecimal.ZERO
+                    : CourseHandicapService.courseHandicapBasis(tripIndex, tee, gender));
+        }
         if (scratch(scorecard)) {
             scorecard.setCourseHandicap(0);
             scorecard.setPlayingHandicap(0);

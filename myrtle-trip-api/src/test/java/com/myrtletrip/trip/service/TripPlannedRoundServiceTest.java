@@ -99,7 +99,7 @@ class TripPlannedRoundServiceTest {
         Trip trip = new Trip();
         trip.setInitialized(true);
         trip.setStatus(TripStatus.IN_PROGRESS);
-        when(tripRepository.findById(10L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(trip));
 
         IllegalStateException error = assertThrows(
                 IllegalStateException.class,

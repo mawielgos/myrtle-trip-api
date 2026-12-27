@@ -14,6 +14,7 @@ import com.myrtletrip.course.repository.CourseHoleRepository;
 import com.myrtletrip.course.repository.CourseTeeComboHoleRepository;
 import com.myrtletrip.course.repository.CourseTeeRepository;
 import com.myrtletrip.event.model.RoundEventType;
+import com.myrtletrip.handicap.service.CourseHandicapService;
 import com.myrtletrip.round.model.RoundFormat;
 import com.myrtletrip.trip.dto.SaveTripPlannedRoundsRequest;
 import com.myrtletrip.trip.dto.TripPlannedRoundRequest;
@@ -53,7 +54,7 @@ public class TripPlannedRoundCommandService {
     }
 
     public void savePlannedRounds(Long tripId, SaveTripPlannedRoundsRequest request) {
-        Trip trip = tripRepository.findById(tripId)
+        Trip trip = tripRepository.findByIdForUpdate(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + tripId));
 
         assertTripSetupEditable(trip);
@@ -351,6 +352,7 @@ public class TripPlannedRoundCommandService {
             }
 
             RoundEventType eventType = event.getEventType();
+            CourseHandicapService.normalizeAllowance(event.getHandicapPercent());
             if (!seen.add(eventType)) {
                 throw new IllegalArgumentException("Duplicate planned round event type: " + eventType);
             }

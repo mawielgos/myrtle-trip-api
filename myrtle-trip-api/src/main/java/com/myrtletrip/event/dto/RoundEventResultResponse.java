@@ -13,6 +13,7 @@ public class RoundEventResultResponse {
     private RoundEventType eventType;
     private String eventName;
     private Integer eventOrder;
+    private Integer handicapPercent;
     private String resultKind;
     private List<IndividualEventResult> individualResults = new ArrayList<>();
     private List<TeamGameResult> teamResults = new ArrayList<>();
@@ -31,6 +32,9 @@ public class RoundEventResultResponse {
 
     public Integer getEventOrder() { return eventOrder; }
     public void setEventOrder(Integer eventOrder) { this.eventOrder = eventOrder; }
+
+    public Integer getHandicapPercent() { return handicapPercent; }
+    public void setHandicapPercent(Integer handicapPercent) { this.handicapPercent = handicapPercent; }
 
     public String getResultKind() { return resultKind; }
     public void setResultKind(String resultKind) { this.resultKind = resultKind; }

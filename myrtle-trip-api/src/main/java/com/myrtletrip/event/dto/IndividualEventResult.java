@@ -5,6 +5,9 @@ public class IndividualEventResult {
     private Long playerId;
     private String playerName;
     private Integer grossTotal;
+    private Integer playingHandicap;
+    public Integer getPlayingHandicap() { return playingHandicap; }
+    public void setPlayingHandicap(Integer value) { playingHandicap = value; }
     private Integer netTotal;
     private Integer rank;
 
