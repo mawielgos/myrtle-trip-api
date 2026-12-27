@@ -5,6 +5,7 @@ import com.myrtletrip.round.entity.Round;
 import com.myrtletrip.round.entity.RoundTee;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.service.RoundEventCapabilityService;
+import com.myrtletrip.round.service.RoundTeeSnapshot;
 import com.myrtletrip.scoreentry.entity.Scorecard;
 import com.myrtletrip.scoreentry.repository.ScorecardRepository;
 import com.myrtletrip.scoreentry.repository.HoleScoreRepository;
@@ -89,13 +90,10 @@ public class TournamentStandingsCalculationService {
         response.setCompletedRounds(eligibleRounds.size());
 
         List<String> roundLabels = new ArrayList<>();
-        int leaderboardParTotal = 0;
         for (Round round : eligibleRounds) {
             roundLabels.add(buildRoundLabel(round));
-            leaderboardParTotal += getRoundPar(round);
         }
         response.setRoundLabels(roundLabels);
-        response.setLeaderboardParTotal(leaderboardParTotal);
 
         Map<Long, PlayerAggregate> aggregateByPlayerId = new LinkedHashMap<>();
         for (TripPlayer tripPlayer : tripPlayers) {
@@ -107,9 +105,17 @@ public class TournamentStandingsCalculationService {
             aggregateByPlayerId.put(player.getId(), aggregate);
         }
 
+        Integer leaderboardParTotal = 0;
+        boolean leaderboardParVaries = false;
         for (Round round : eligibleRounds) {
-            addRoundScores(competitionType, aggregateByPlayerId, round);
+            RoundParSummary roundPar = addRoundScores(competitionType, aggregateByPlayerId, round);
+            Integer sharedPar = roundPar.sharedPar();
+            leaderboardParTotal = leaderboardParTotal == null || sharedPar == null
+                    ? null : leaderboardParTotal + sharedPar;
+            leaderboardParVaries |= roundPar.varies;
         }
+        response.setLeaderboardParTotal(leaderboardParTotal);
+        response.setLeaderboardParVaries(leaderboardParVaries);
 
         int currentlyExpectedRoundCount = eligibleRounds.size();
         boolean allTournamentRoundsFinalized = requiredRoundCount > 0
@@ -127,7 +133,6 @@ public class TournamentStandingsCalculationService {
                 Comparator.comparing((PlayerAggregate a) -> !a.currentLeaderboardComplete)
                         .thenComparingInt((PlayerAggregate a) -> -a.completedRounds)
                         .thenComparingInt(a -> a.totalScore)
-                        .thenComparingInt(a -> a.totalToPar)
                         .thenComparingInt(a -> a.tripNumber != null ? a.tripNumber : Integer.MAX_VALUE)
                         .thenComparing(a -> a.playerName != null ? a.playerName : "")
         );
@@ -148,10 +153,10 @@ public class TournamentStandingsCalculationService {
         return response;
     }
 
-    private void addRoundScores(TournamentCompetitionType competitionType,
-                                Map<Long, PlayerAggregate> aggregateByPlayerId,
-                                Round round) {
-        int roundPar = getRoundPar(round);
+    private RoundParSummary addRoundScores(TournamentCompetitionType competitionType,
+                                          Map<Long, PlayerAggregate> aggregateByPlayerId,
+                                          Round round) {
+        RoundParSummary roundPar = new RoundParSummary();
         List<Scorecard> scorecards = scorecardRepository.findByRound_Id(round.getId());
         Set<Long> complete = IndividualScoreEligibility.completedCards(
                 holeScoreRepository.findByScorecard_Round_Id(round.getId()), !competitionType.isNet());
@@ -172,13 +177,21 @@ public class TournamentStandingsCalculationService {
             roundResponse.setRoundNumber(round.getRoundNumber());
             roundResponse.setLabel(buildRoundLabel(round));
             roundResponse.setScore(tournamentScore);
-            roundResponse.setToPar(tournamentScore - roundPar);
+            Integer playerPar = getPlayerPar(scorecard, round);
+            roundPar.accept(playerPar);
+            Integer toPar = playerPar == null ? null : tournamentScore - playerPar;
+            roundResponse.setToPar(toPar);
 
             aggregate.rounds.add(roundResponse);
             aggregate.totalScore += tournamentScore;
-            aggregate.totalToPar += tournamentScore - roundPar;
+            if (toPar == null) {
+                aggregate.allParsKnown = false;
+            } else {
+                aggregate.totalToPar += toPar;
+            }
             aggregate.completedRounds++;
         }
+        return roundPar;
     }
 
     private List<Round> loadEligibleRounds(Long tripId, List<TripPlannedRound> includedPlannedRounds) {
@@ -205,15 +218,41 @@ public class TournamentStandingsCalculationService {
         return eligible;
     }
 
-    private int getRoundPar(Round round) {
-        RoundTee roundTee = round.getDefaultRoundTee();
+    /** Use only saved round tee data, never current Course Master ratings. */
+    private Integer getPlayerPar(Scorecard scorecard, Round round) {
+        RoundTee roundTee = scorecard.getRoundTee();
+        // Legacy scorecards without an explicit tee used the saved round default.
+        // If an explicitly assigned tee has no matching par, do not substitute it.
         if (roundTee == null) {
-            roundTee = round.getStandardRoundTee();
+            roundTee = round.getDefaultRoundTee();
+            if (roundTee == null) {
+                roundTee = round.getStandardRoundTee();
+            }
         }
-        if (roundTee == null || roundTee.getParTotal() == null) {
-            throw new IllegalStateException("Round " + round.getId() + " is missing default round tee par total.");
+        String gender = scorecard.getPlayer() == null ? null : scorecard.getPlayer().getGender();
+        Integer par = RoundTeeSnapshot.par(roundTee, gender);
+        return par != null && par > 0 ? par : null;
+    }
+
+    /** A single leaderboard par is meaningful only when all counted cards agree. */
+    private static class RoundParSummary {
+        private Integer firstKnownPar;
+        private boolean unknown;
+        private boolean varies;
+
+        private void accept(Integer par) {
+            if (par == null) {
+                unknown = true;
+            } else if (firstKnownPar == null) {
+                firstKnownPar = par;
+            } else if (!firstKnownPar.equals(par)) {
+                varies = true;
+            }
         }
-        return roundTee.getParTotal();
+
+        private Integer sharedPar() {
+            return unknown || varies ? null : firstKnownPar;
+        }
     }
 
     private String buildRoundLabel(Round round) {
@@ -234,7 +273,6 @@ public class TournamentStandingsCalculationService {
 
     private void assignPositions(List<PlayerAggregate> ranked, int expectedRoundCount) {
         Integer lastScore = null;
-        Integer lastToPar = null;
         Integer lastPosition = null;
         int rankedIndex = 0;
 
@@ -244,15 +282,13 @@ public class TournamentStandingsCalculationService {
                 continue;
             }
 
-            if (lastScore != null && lastToPar != null
-                    && current.totalScore == lastScore
-                    && current.totalToPar == lastToPar) {
+            // Total strokes alone define competition positions and ties.
+            if (lastScore != null && current.totalScore == lastScore) {
                 current.position = lastPosition;
             } else {
                 current.position = rankedIndex + 1;
                 lastPosition = current.position;
                 lastScore = current.totalScore;
-                lastToPar = current.totalToPar;
             }
             rankedIndex++;
         }
@@ -267,7 +303,7 @@ public class TournamentStandingsCalculationService {
             row.setPosition(aggregate.position);
             row.setPlayerName(aggregate.playerName);
             row.setTotalScore(aggregate.totalScore);
-            row.setTotalToPar(aggregate.completedRounds > 0 ? aggregate.totalToPar : null);
+            row.setTotalToPar(aggregate.completedRounds > 0 && aggregate.allParsKnown ? aggregate.totalToPar : null);
             row.setCompletedRounds(aggregate.completedRounds);
             row.setTournamentComplete(aggregate.tournamentComplete);
             row.setMoney(null);
@@ -283,6 +319,7 @@ public class TournamentStandingsCalculationService {
         private String playerName;
         private int totalScore;
         private int totalToPar;
+        private boolean allParsKnown = true;
         private int completedRounds;
         private boolean currentLeaderboardComplete;
         private boolean tournamentComplete;

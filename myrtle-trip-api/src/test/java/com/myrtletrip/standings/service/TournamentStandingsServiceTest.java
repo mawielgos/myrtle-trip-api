@@ -244,6 +244,7 @@ class TournamentStandingsServiceTest {
         assertEquals(2, partial.getCompletedRounds());
         assertEquals(3, partial.getRequiredRounds());
         assertEquals(142, partial.getLeaderboardParTotal());
+        assertFalse(partial.isLeaderboardParVaries());
         assertFalse(partial.getLeaderboardFinal());
         for (var row : partial.getRows()) {
             assertEquals(140, row.getTotalScore());
@@ -308,6 +309,133 @@ class TournamentStandingsServiceTest {
             assertNull(row.getMoney());
             assertFalse(row.getTournamentComplete());
         }
+    }
+
+    @Test
+    void mixedTeeParsAreInformationalForNetAndGrossRankTiesAndPayouts() {
+        Trip trip = trip(1L, "Mixed tournament");
+        Player alice = player(10L, "Alice");
+        Player bob = player(20L, "Bob");
+        bob.setGender("F");
+        Player cara = player(30L, "Cara");
+        Round first = round(101L, trip, 1, true, 72);
+        Round second = round(102L, trip, 2, true, 72);
+        LocalDate day = LocalDate.of(2027, 9, 2);
+        when(first.getRoundDate()).thenReturn(day);
+        when(second.getRoundDate()).thenReturn(day.plusDays(1));
+
+        // Shared physical tee, differing pars. Also a female-only saved tee
+        // and a men's alternate tee with a different par.
+        RoundTee shared = first.getDefaultRoundTee();
+        shared.setSnapshotGender("M");
+        shared.setWomenParTotal(73);
+        RoundTee womenOnly = new RoundTee();
+        womenOnly.setSnapshotGender("F");
+        womenOnly.setParTotal(74);
+        womenOnly.setWomenParTotal(74);
+        RoundTee alternate = new RoundTee();
+        alternate.setParTotal(73);
+        Scorecard a1 = scorecard(first, alice, 78, 70);
+        a1.setRoundTee(shared);
+        Scorecard b1 = scorecard(first, bob, 78, 70);
+        b1.setRoundTee(shared);
+        Scorecard c1 = scorecard(first, cara, 79, 71);
+        c1.setRoundTee(alternate);
+        Scorecard a2 = scorecard(second, alice, 80, 72);
+        Scorecard b2 = scorecard(second, bob, 80, 72);
+        b2.setRoundTee(womenOnly);
+        Scorecard c2 = scorecard(second, cara, 80, 72);
+
+        stubBaseTrip(trip, List.of(tripPlayer(trip, alice, 1), tripPlayer(trip, bob, 2),
+                tripPlayer(trip, cara, 3)), List.of(plannedRound(trip, 1), plannedRound(trip, 2)));
+        when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(1L)).thenReturn(List.of(first, second));
+        when(scorecardRepository.findByRound_Id(101L)).thenReturn(List.of(a1, b1, c1));
+        when(scorecardRepository.findByRound_Id(102L)).thenReturn(List.of(a2, b2, c2));
+        PrizeSchedule netSchedule = new PrizeSchedule();
+        netSchedule.setPayouts(List.of(payout(netSchedule, 1, "100.00"), payout(netSchedule, 2, "60.00"),
+                payout(netSchedule, 3, "20.00")));
+        PrizeSchedule grossSchedule = new PrizeSchedule();
+        grossSchedule.setPayouts(List.of(payout(grossSchedule, 1, "80.00"), payout(grossSchedule, 2, "40.00"),
+                payout(grossSchedule, 3, "10.00")));
+        when(prizeScheduleRepository.findByTrip_IdAndGameKey(1L, "TOURNAMENT_LOW_NET"))
+                .thenReturn(Optional.of(netSchedule));
+        when(prizeScheduleRepository.findByTrip_IdAndGameKey(1L, "TOURNAMENT_LOW_GROSS"))
+                .thenReturn(Optional.of(grossSchedule));
+
+        var interim = service.getTournamentStandingsThroughDate(1L, "LOW_NET", day);
+        assertFalse(interim.getLeaderboardFinal());
+        assertTrue(interim.isLeaderboardParVaries());
+        assertNull(interim.getLeaderboardParTotal());
+        assertEquals(List.of(1, 1, 3), interim.getRows().stream().map(TournamentStandingRowResponse::getPosition).toList());
+        assertEquals(List.of(-2, -3, -2), interim.getRows().stream().map(TournamentStandingRowResponse::getTotalToPar).toList());
+        assertTrue(interim.getRows().stream().allMatch(row -> row.getMoney() == null));
+
+        var net = service.getTournamentStandings(1L, "LOW_NET");
+        assertTrue(net.getLeaderboardFinal());
+        assertTrue(net.isLeaderboardParVaries());
+        assertNull(net.getLeaderboardParTotal());
+        assertEquals(List.of(10L, 20L, 30L), net.getRows().stream().map(TournamentStandingRowResponse::getPlayerId).toList());
+        assertEquals(List.of(142, 142, 143), net.getRows().stream().map(TournamentStandingRowResponse::getTotalScore).toList());
+        assertEquals(List.of(1, 1, 3), net.getRows().stream().map(TournamentStandingRowResponse::getPosition).toList());
+        assertEquals(List.of(-2, -5, -2), net.getRows().stream().map(TournamentStandingRowResponse::getTotalToPar).toList());
+        assertEquals(-3, net.getRows().get(1).getRounds().get(0).getToPar());
+        assertEquals(-2, net.getRows().get(1).getRounds().get(1).getToPar());
+        assertEquals(List.of(new BigDecimal("80.00"), new BigDecimal("80.00"), new BigDecimal("20.00")),
+                net.getRows().stream().map(TournamentStandingRowResponse::getMoney).toList());
+
+        var gross = service.getTournamentStandings(1L, "LOW_GROSS");
+        assertEquals(List.of(158, 158, 159), gross.getRows().stream().map(TournamentStandingRowResponse::getTotalScore).toList());
+        assertEquals(List.of(1, 1, 3), gross.getRows().stream().map(TournamentStandingRowResponse::getPosition).toList());
+        assertEquals(List.of(14, 11, 14), gross.getRows().stream().map(TournamentStandingRowResponse::getTotalToPar).toList());
+        assertEquals(List.of(new BigDecimal("60.00"), new BigDecimal("60.00"), new BigDecimal("10.00")),
+                gross.getRows().stream().map(TournamentStandingRowResponse::getMoney).toList());
+    }
+
+    @Test
+    void unknownHistoricalParNeverInventsToParOrDisqualifiesAnOtherwiseCompletePlayer() {
+        Trip trip = trip(1L, "Historical tournament");
+        Player alice = player(10L, "Alice");
+        Player bob = player(20L, "Bob");
+        bob.setGender("F");
+        Round first = round(101L, trip, 1, true, 72);
+        Round second = round(102L, trip, 2, true, 72);
+        RoundTee shared = first.getDefaultRoundTee();
+        shared.setWomenParTotal(72);
+        Scorecard a1 = scorecard(first, alice, 78, 70);
+        Scorecard b1 = scorecard(first, bob, 78, 70);
+        b1.setRoundTee(shared);
+        Scorecard a2 = scorecard(second, alice, 79, 71);
+        Scorecard b2 = scorecard(second, bob, 79, 71);
+        // Explicit legacy tee is missing women's par. The default is not
+        // the assigned tee, so even a valid default must not be substituted.
+        second.getDefaultRoundTee().setWomenParTotal(72);
+        RoundTee legacy = new RoundTee();
+        legacy.setParTotal(72);
+        b2.setRoundTee(legacy);
+
+        stubBaseTrip(trip, List.of(tripPlayer(trip, alice, 1), tripPlayer(trip, bob, 2)),
+                List.of(plannedRound(trip, 1), plannedRound(trip, 2)));
+        when(roundRepository.findByTrip_IdOrderByRoundNumberAsc(1L)).thenReturn(List.of(first, second));
+        when(scorecardRepository.findByRound_Id(101L)).thenReturn(List.of(a1, b1));
+        when(scorecardRepository.findByRound_Id(102L)).thenReturn(List.of(a2, b2));
+        PrizeSchedule schedule = new PrizeSchedule();
+        schedule.setPayouts(List.of(payout(schedule, 1, "100.00"), payout(schedule, 2, "60.00")));
+        when(prizeScheduleRepository.findByTrip_IdAndGameKey(1L, "TOURNAMENT_LOW_NET")).thenReturn(Optional.of(schedule));
+
+        var response = service.getTournamentStandings(1L);
+        assertTrue(response.getLeaderboardFinal());
+        assertFalse(response.isLeaderboardParVaries());
+        assertNull(response.getLeaderboardParTotal());
+        assertEquals(1, response.getRows().get(0).getPosition());
+        assertEquals(-3, response.getRows().get(0).getTotalToPar());
+        var golfer = response.getRows().get(1);
+        assertTrue(golfer.getTournamentComplete());
+        assertEquals(141, golfer.getTotalScore());
+        assertEquals(1, golfer.getPosition());
+        assertEquals(-2, golfer.getRounds().get(0).getToPar());
+        assertNull(golfer.getRounds().get(1).getToPar());
+        assertNull(golfer.getTotalToPar());
+        assertEquals(new BigDecimal("80.00"), golfer.getMoney());
     }
 
     private void stubBaseTrip(Trip trip, List<TripPlayer> tripPlayers, List<TripPlannedRound> plannedRounds) {

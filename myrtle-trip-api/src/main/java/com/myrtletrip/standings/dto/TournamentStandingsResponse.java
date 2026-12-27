@@ -15,6 +15,7 @@ public class TournamentStandingsResponse {
     private Integer requiredRounds;
     private Boolean leaderboardFinal;
     private Integer leaderboardParTotal;
+    private boolean leaderboardParVaries;
     private List<String> roundLabels = new ArrayList<>();
     private List<TournamentStandingRowResponse> rows = new ArrayList<>();
 
@@ -85,6 +86,14 @@ public class TournamentStandingsResponse {
 
     public void setLeaderboardParTotal(Integer leaderboardParTotal) {
         this.leaderboardParTotal = leaderboardParTotal;
+    }
+
+    public boolean isLeaderboardParVaries() {
+        return leaderboardParVaries;
+    }
+
+    public void setLeaderboardParVaries(boolean leaderboardParVaries) {
+        this.leaderboardParVaries = leaderboardParVaries;
     }
 
     public List<String> getRoundLabels() {
