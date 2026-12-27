@@ -6,12 +6,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Cent-exact split of a per-player prize pool across tied result units. */
-final class TiePrizeAllocation {
+public final class TiePrizeAllocation {
     private static final BigDecimal CENT = BigDecimal.valueOf(1, 2);
 
     private TiePrizeAllocation() {}
 
-    static List<List<BigDecimal>> allocate(BigDecimal tiedPool, List<Integer> recipientCounts) {
+    public static List<List<BigDecimal>> allocate(BigDecimal tiedPool, List<Integer> recipientCounts) {
         if (recipientCounts.isEmpty()) return List.of();
         BigDecimal divisor = BigDecimal.valueOf(recipientCounts.size());
         BigDecimal base = tiedPool.divide(divisor, 2, RoundingMode.DOWN);

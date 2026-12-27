@@ -3,12 +3,14 @@ package com.myrtletrip.standings.service;
 import com.myrtletrip.prize.entity.PrizeSchedule;
 import com.myrtletrip.prize.entity.PrizeSchedulePayout;
 import com.myrtletrip.prize.repository.PrizeScheduleRepository;
+import com.myrtletrip.prize.service.TiePrizeAllocation;
 import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
 import com.myrtletrip.tournament.model.TournamentCompetitionType;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,19 +58,21 @@ public class TournamentStandingsPayoutService {
             payoutByPlace.put(payout.getFinishingPlace(), payout.getAmountPerPlayer());
         }
 
-        int index = 0;
-        while (index < ranked.size()) {
-            TournamentStandingRowResponse current = ranked.get(index);
-            if (current.getPosition() == null) {
-                index++;
-                continue;
-            }
+        // Match the persisted prize allocator's recipient order without changing
+        // the standings display order (which has its own sorting rules).
+        List<TournamentStandingRowResponse> eligible = ranked.stream()
+                .filter(row -> row.getPosition() != null && row.getPlayerId() != null)
+                .sorted(Comparator.comparing(TournamentStandingRowResponse::getPosition)
+                        .thenComparing(row -> row.getPlayerName() != null ? row.getPlayerName() : "")
+                        .thenComparing(TournamentStandingRowResponse::getPlayerId))
+                .toList();
 
+        int index = 0;
+        while (index < eligible.size()) {
             int end = index;
-            int position = current.getPosition();
-            while (end + 1 < ranked.size()
-                    && ranked.get(end + 1).getPosition() != null
-                    && ranked.get(end + 1).getPosition().intValue() == position) {
+            int position = eligible.get(index).getPosition();
+            while (end + 1 < eligible.size()
+                    && eligible.get(end + 1).getPosition().intValue() == position) {
                 end++;
             }
 
@@ -81,10 +85,10 @@ public class TournamentStandingsPayoutService {
             }
 
             if (tiedPool.signum() > 0) {
-                BigDecimal split = tiedPool.divide(
-                        BigDecimal.valueOf(end - index + 1L), 2, RoundingMode.HALF_UP);
+                List<List<BigDecimal>> allocations = TiePrizeAllocation.allocate(
+                        tiedPool, Collections.nCopies(end - index + 1, 1));
                 for (int i = index; i <= end; i++) {
-                    ranked.get(i).setMoney(split);
+                    eligible.get(i).setMoney(allocations.get(i - index).get(0));
                 }
             }
             index = end + 1;

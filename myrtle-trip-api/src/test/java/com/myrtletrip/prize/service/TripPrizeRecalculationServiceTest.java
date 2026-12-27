@@ -26,6 +26,8 @@ import com.myrtletrip.scoreentry.model.ScorecardParticipationStatus;
 import com.myrtletrip.standings.dto.TournamentStandingRowResponse;
 import com.myrtletrip.standings.dto.TournamentStandingsResponse;
 import com.myrtletrip.standings.service.TournamentStandingsService;
+import com.myrtletrip.standings.service.TournamentStandingsPayoutService;
+import com.myrtletrip.tournament.model.TournamentCompetitionType;
 import com.myrtletrip.trip.entity.Trip;
 import com.myrtletrip.trip.entity.TripStatus;
 import com.myrtletrip.trip.repository.TripRepository;
@@ -39,6 +41,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -239,6 +242,93 @@ class TripPrizeRecalculationServiceTest {
         assertEquals(3, rows.size());
         assertEquals(List.of(new BigDecimal("33.34"), new BigDecimal("33.33"), new BigDecimal("33.33")),
                 rows.stream().map(PrizeWinningResponse::getAmount).toList());
+    }
+
+    @Test
+    void tournamentStandingsAndPersistedWinningsAgreeToTheCentForNetAndGrossTies() {
+        Fixture f = new Fixture(6);
+        PrizeSchedule net = schedule(NET, null, 100);
+        PrizeSchedule gross = schedule(GROSS, null, 90, 100);
+        f.schedules(net, gross);
+        when(f.scheduleRepository.findByTrip_IdAndGameKey(TRIP_ID, NET)).thenReturn(Optional.of(net));
+        when(f.scheduleRepository.findByTrip_IdAndGameKey(TRIP_ID, GROSS)).thenReturn(Optional.of(gross));
+
+        // Deliberately use display order different from the persisted allocator's order.
+        // Equal player names must be resolved by player ID.
+        TournamentStandingRowResponse[] netRows = {
+                row(3, 1), row(2, 1), row(1, 1), row(4, 4), row(5, null), row(6, 5)};
+        netRows[0].setPlayerName("Aaron");
+        netRows[1].setPlayerName("Aaron");
+        netRows[2].setPlayerName("Zed");
+        TournamentStandingRowResponse[] grossRows = {
+                row(5, 5), row(2, 2), row(4, 1), row(3, 2), row(1, 2), row(6, null)};
+        f.standings("LOW_NET", true, netRows);
+        f.standings("LOW_GROSS", true, grossRows);
+
+        var payoutService = new TournamentStandingsPayoutService(f.scheduleRepository);
+        payoutService.apply(TRIP_ID, TournamentCompetitionType.LOW_NET, true, List.of(netRows));
+        payoutService.apply(TRIP_ID, TournamentCompetitionType.LOW_GROSS, true, List.of(grossRows));
+
+        var winnings = f.service.recalculate(TRIP_ID).getWinnings();
+        assertEquals(7, winnings.size());
+        Map<Long, BigDecimal> expectedNet = Map.of(
+                1L, new BigDecimal("33.33"), 2L, new BigDecimal("33.34"), 3L, new BigDecimal("33.33"));
+        Map<Long, BigDecimal> expectedGross = Map.of(
+                4L, new BigDecimal("90.00"), 1L, new BigDecimal("33.34"),
+                2L, new BigDecimal("33.33"), 3L, new BigDecimal("33.33"));
+        for (String key : List.of(NET, GROSS)) {
+            var rows = NET.equals(key) ? netRows : grossRows;
+            var expected = NET.equals(key) ? expectedNet : expectedGross;
+            assertEquals(expected, Arrays.stream(rows).filter(row -> row.getMoney() != null)
+                    .collect(Collectors.toMap(TournamentStandingRowResponse::getPlayerId,
+                            TournamentStandingRowResponse::getMoney)));
+            assertEquals(expected, winnings.stream().filter(w -> key.equals(w.getGameKey()))
+                    .collect(Collectors.toMap(PrizeWinningResponse::getPlayerId, PrizeWinningResponse::getAmount)));
+        }
+        assertEquals(List.of(3L, 2L, 1L, 4L, 5L, 6L),
+                Arrays.stream(netRows).map(TournamentStandingRowResponse::getPlayerId).toList());
+        assertEquals(List.of(5L, 2L, 4L, 3L, 1L, 6L),
+                Arrays.stream(grossRows).map(TournamentStandingRowResponse::getPlayerId).toList());
+    }
+
+    @Test
+    void tiedUnequalTeamsPreserveEligibleSharesAndDoNotRedistributeNoShowPrize() {
+        Fixture f = new Fixture(12);
+        String middleMan = TripPrizeService.buildRoundEventGameKey(1, RoundEventType.TEAM_MIDDLE_MAN);
+        PrizeSchedule teamSchedule = schedule(middleMan, round(true), 75, 50);
+        teamSchedule.setResultScope(PrizeResultScope.TEAM);
+        f.schedules(teamSchedule);
+        RoundGameResult game = new RoundGameResult();
+        game.setTeams(List.of(team(23L, 1), team(21L, 1), team(22L, 1)));
+        when(f.games.getRoundResult(ROUND_ID, RoundEventType.TEAM_MIDDLE_MAN)).thenReturn(game);
+        for (int i = 0; i < 3; i++) {
+            List<RoundTeamPlayer> members = new ArrayList<>();
+            for (int j = 3; j >= 0; j--) members.add(member(f.players[i * 4 + j]));
+            when(f.teamPlayers.findByRoundTeam_IdOrderByPlayerOrderAsc(21L + i)).thenReturn(members);
+        }
+        Scorecard withdrawn = card(f.players[4], 36, 30);
+        withdrawn.setParticipationStatus(ScorecardParticipationStatus.WITHDRAWN);
+        withdrawn.setWithdrawalHoleNumber(9);
+        Scorecard absent = card(f.players[7], null, null);
+        absent.setParticipationStatus(ScorecardParticipationStatus.NO_SHOW);
+        when(f.cards.findByRound_Id(ROUND_ID)).thenReturn(List.of(withdrawn, absent));
+
+        var result = f.service.recalculate(TRIP_ID);
+        var winners = result.getWinnings();
+        assertEquals(11, winners.size());
+        var byPlayer = winners.stream().collect(Collectors.toMap(
+                PrizeWinningResponse::getPlayerId, PrizeWinningResponse::getAmount));
+        assertFalse(byPlayer.containsKey(8L));
+        assertEquals(new BigDecimal("41.67"), byPlayer.get(5L));
+        assertEquals(new BigDecimal("458.33"), winners.stream()
+                .map(PrizeWinningResponse::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        assertEquals(0, new BigDecimal("451").compareTo(result.getTotalAmount()));
+        assertEquals(7, winners.stream().filter(w -> w.getAmount().equals(new BigDecimal("41.67"))).count());
+        assertEquals(4, winners.stream().filter(w -> w.getAmount().equals(new BigDecimal("41.66"))).count());
+        assertEquals(Map.of("Team 21", new BigDecimal("166.67"), "Team 22", new BigDecimal("125.00"),
+                        "Team 23", new BigDecimal("166.66")),
+                winners.stream().collect(Collectors.groupingBy(PrizeWinningResponse::getSourceName,
+                        Collectors.reducing(BigDecimal.ZERO, PrizeWinningResponse::getAmount, BigDecimal::add))));
     }
 
     @Test
