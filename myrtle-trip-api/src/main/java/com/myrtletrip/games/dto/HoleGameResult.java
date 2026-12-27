@@ -9,6 +9,7 @@ public class HoleGameResult {
     // Present only on Middle Man holes with a withdrawal substitute.
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private Map<Long, Integer> middleManNetPars;
+    // The two selected net candidates on every scored Middle Man hole.
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<Long> countedPlayerIds;
 

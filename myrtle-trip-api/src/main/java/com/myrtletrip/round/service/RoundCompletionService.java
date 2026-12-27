@@ -18,6 +18,7 @@ import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -36,6 +37,7 @@ public class RoundCompletionService {
     private final RoundEventCapabilityService roundEventCapabilityService;
     private final RoundScoreReadinessService roundScoreReadinessService;
     private final FutureRoundHandicapRefreshService futureHandicaps;
+    private final RoundTeamReadinessService roundTeamReadinessService;
 
     public RoundCompletionService(RoundRepository roundRepository,
             RoundTeamRepository roundTeamRepository,
@@ -49,7 +51,8 @@ public class RoundCompletionService {
             TripEditingGuardService tripEditingGuardService,
             RoundEventCapabilityService roundEventCapabilityService,
             RoundScoreReadinessService roundScoreReadinessService,
-            FutureRoundHandicapRefreshService futureHandicaps) {
+            FutureRoundHandicapRefreshService futureHandicaps,
+            RoundTeamReadinessService roundTeamReadinessService) {
 		this.roundRepository = roundRepository;
 		this.roundTeamRepository = roundTeamRepository;
 		this.scorecardRepository = scorecardRepository;
@@ -63,6 +66,7 @@ public class RoundCompletionService {
         this.roundEventCapabilityService = roundEventCapabilityService;
         this.roundScoreReadinessService = roundScoreReadinessService;
         this.futureHandicaps = futureHandicaps;
+        this.roundTeamReadinessService = roundTeamReadinessService;
 	}
     @Transactional
     public void finalizeRound(Long roundId) {
@@ -76,6 +80,17 @@ public class RoundCompletionService {
         }
 
         RoundEventCapabilityService.RoundEventCapabilities capabilities = roundEventCapabilityService.getCapabilities(round);
+        if (capabilities.requiresTeams()) {
+            List<String> teamIssues = new ArrayList<>();
+            if (!roundTeamReadinessService.calculateTeamsReady(round,
+                    scorecardRepository.findByRound_Id(roundId),
+                    roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(roundId),
+                    teamIssues, new ArrayList<>())) {
+                throw new IllegalStateException("Round cannot be finalized until competition teams are ready. "
+                        + String.join(" ", teamIssues));
+            }
+        }
+
         if (capabilities.hasScrambleEvent() && !capabilities.requiresPlayerScorecards()) {
             finalizeTeamScrambleRound(round);
             return;

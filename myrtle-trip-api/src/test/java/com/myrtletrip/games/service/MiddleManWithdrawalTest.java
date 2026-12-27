@@ -55,6 +55,7 @@ class MiddleManWithdrawalTest {
         assertEquals(162, team.getTotalNet());
         assertEquals(162, team.getTotalGross());
         assertTrue(team.getHoleResults().stream().allMatch(h -> h.getMiddleManNetPars() == null));
+        assertTrue(team.getHoleResults().stream().allMatch(h -> List.of(2L, 3L).equals(h.getCountedPlayerIds())));
     }
 
     @Test
@@ -78,6 +79,43 @@ class MiddleManWithdrawalTest {
         assertFalse(complete(data));
         withdraw(players.getFirst(), 11);
         assertFalse(complete(data));
+    }
+
+    @Test
+    void prePlayNoShowWithAGhostUsesExactlyFourActualCandidates() {
+        RoundScoringData data = data();
+        var players = data.getTeams().getFirst().getPlayers();
+        // The unavailable golfer can still be on the raw roster. No score or
+        // synthetic net par from that golfer can contribute.
+        players.getFirst().setParticipationStatus(ScorecardParticipationStatus.NO_SHOW);
+        PlayerScoringData ghost = data().getTeams().getFirst().getPlayers().get(2);
+        ghost.setPlayerId(9L);
+        ghost.setGhost(true);
+        players.add(ghost);
+        assertTrue(complete(data));
+        var result = new MiddleManScorer().scoreRound(data).getTeams().getFirst();
+        assertEquals(180, result.getTotalNet()); // Candidates 4, 5, 5, 6.
+        assertNull(ghost.individualTotal(false));
+        assertTrue(result.getHoleResults().stream().allMatch(h -> h.getMiddleManNetPars() == null));
+        assertTrue(result.getHoleResults().stream().allMatch(h -> List.of(3L, 9L).equals(h.getCountedPlayerIds())));
+
+        // A ghost is not automatically counted; it can be dropped as the high score.
+        ghost.getHoles().getFirst().setNet(7);
+        var droppedGhost = new MiddleManScorer().scoreRound(data).getTeams().getFirst();
+        assertEquals(List.of(3L, 4L), droppedGhost.getHoleResults().getFirst().getCountedPlayerIds());
+        ghost.getHoles().getFirst().setNet(5);
+
+        players.getFirst().setParticipationStatus(ScorecardParticipationStatus.WITHDRAWN);
+        players.getFirst().setWithdrawalHoleNumber(0);
+        assertTrue(complete(data));
+        assertEquals(180, new MiddleManScorer().scoreRound(data).getTeams().getFirst().getTotalNet());
+
+        ghost.setParticipationStatus(ScorecardParticipationStatus.NO_SHOW);
+        assertFalse(complete(data)); // An unavailable ghost cannot substitute.
+        ghost.setParticipationStatus(ScorecardParticipationStatus.ACTIVE);
+        players.getFirst().setParticipationStatus(ScorecardParticipationStatus.ACTIVE);
+        assertFalse(complete(data)); // Five active candidates are never valid.
+        assertThrows(IllegalStateException.class, () -> new MiddleManScorer().scoreRound(data));
     }
 
     @Test

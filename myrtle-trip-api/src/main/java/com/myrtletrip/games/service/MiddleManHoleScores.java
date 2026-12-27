@@ -15,12 +15,27 @@ final class MiddleManHoleScores {
 
     private MiddleManHoleScores() {}
 
+    private static boolean prePlayUnavailable(PlayerScoringData player) {
+        ScorecardParticipationStatus status = player.getParticipationStatus();
+        return status == ScorecardParticipationStatus.NO_SHOW
+                || (status == ScorecardParticipationStatus.WITHDRAWN
+                    && (player.getWithdrawalHoleNumber() == null || player.getWithdrawalHoleNumber() == 0));
+    }
+
+    // A pre-play unavailable golfer may remain on the roster alongside a ghost.
+    // Retain unavailable ghosts here so sorted() can reject them as invalid.
+    static List<PlayerScoringData> rosterCandidates(TeamScoringData team) {
+        return team.getPlayers().stream()
+                .filter(player -> player.isGhost() || !prePlayUnavailable(player))
+                .toList();
+    }
+
     static List<Candidate> sorted(TeamScoringData team, int holeNumber) {
-        if (team.getPlayers().size() != 4) return List.of();
         List<Candidate> candidates = new ArrayList<>();
         int substitutes = 0;
-        for (PlayerScoringData player : team.getPlayers()) {
+        for (PlayerScoringData player : rosterCandidates(team)) {
             ScorecardParticipationStatus status = player.getParticipationStatus();
+            if (prePlayUnavailable(player)) return List.of();
             if (status == ScorecardParticipationStatus.WITHDRAWN) {
                 Integer lastHole = player.getWithdrawalHoleNumber();
                 if (lastHole == null || lastHole <= 0 || lastHole > 18) return List.of();
@@ -41,6 +56,7 @@ final class MiddleManHoleScores {
             if (hole == null || hole.getGross() == null || hole.getNet() == null) return List.of();
             candidates.add(new Candidate(player, hole.getGross(), hole.getNet(), false));
         }
+        if (candidates.size() != 4) return List.of();
         candidates.sort(Comparator.comparingInt(Candidate::net)
                 .thenComparing(c -> c.player().getPlayerName() == null ? "" : c.player().getPlayerName(),
                         String.CASE_INSENSITIVE_ORDER));

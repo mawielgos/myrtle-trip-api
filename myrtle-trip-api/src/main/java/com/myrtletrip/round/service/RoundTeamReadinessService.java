@@ -46,6 +46,12 @@ public class RoundTeamReadinessService {
             return false;
         }
 
+        if (!Boolean.TRUE.equals(round.getFinalized())
+                && roundTeamExceptionService.hasInvalidActiveExceptions(round, scorecards)) {
+            blockingIssues.add("A saved short-team exception is no longer valid. Review team assignments and remove or replace the exception.");
+            return false;
+        }
+
         if (capabilities.hasTwoManLowNetEvent()) {
             boolean twoManTeamsReady = !calculateNeedsTeams(round, scorecards, teams);
             if (!twoManTeamsReady) {

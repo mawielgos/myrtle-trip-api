@@ -199,11 +199,19 @@ class RoundTeamServiceTest {
         when(round.getId()).thenReturn(1L);
         Player player = player(7L, "Jane Golfer", "F");
         Scorecard scorecard = scorecard(22L, round, player, null);
+        Player second = player(8L, "Second Golfer", "M");
+        Player third = player(9L, "Third Golfer", "M");
+        Scorecard secondCard = scorecard(23L, round, second, null);
+        Scorecard thirdCard = scorecard(24L, round, third, null);
         RoundTeam oldTeam = mock(RoundTeam.class);
         when(oldTeam.getId()).thenReturn(90L);
         when(oldTeam.getTeamNumber()).thenReturn(1);
         RoundTeamPlayer oldTeamPlayer = mock(RoundTeamPlayer.class);
         when(oldTeamPlayer.getPlayer()).thenReturn(player);
+        RoundTeamPlayer secondMember = mock(RoundTeamPlayer.class);
+        RoundTeamPlayer thirdMember = mock(RoundTeamPlayer.class);
+        when(secondMember.getPlayer()).thenReturn(second);
+        when(thirdMember.getPlayer()).thenReturn(third);
         RoundTeamException existing = new RoundTeamException();
         existing.setRound(round);
         existing.setRoundTeam(oldTeam);
@@ -213,16 +221,23 @@ class RoundTeamServiceTest {
         when(roundRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(round));
         when(roundRepository.findById(1L)).thenReturn(Optional.of(round));
         when(roundEventCapabilityService.requiresTeams(round)).thenReturn(true);
-        when(roundEventCapabilityService.expectedTeamSize(round)).thenReturn(2);
+        when(roundEventCapabilityService.expectedTeamSize(round)).thenReturn(4);
         when(roundTeamExceptionRepository.findByRound_IdAndActiveTrueOrderByRoundTeam_TeamNumberAscIdAsc(1L)).thenReturn(List.of(existing));
-        when(roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(90L)).thenReturn(List.of(oldTeamPlayer));
-        when(scorecardRepository.findByRound_Id(1L)).thenReturn(new ArrayList<>(List.of(scorecard)));
+        when(roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(90L)).thenReturn(List.of(oldTeamPlayer, secondMember, thirdMember));
+        when(scorecardRepository.findByRound_Id(1L)).thenReturn(new ArrayList<>(List.of(scorecard, secondCard, thirdCard)));
         when(roundTeamRepository.save(any(RoundTeam.class))).thenAnswer(inv -> inv.getArgument(0));
         when(playerRepository.findById(7L)).thenReturn(Optional.of(player));
         when(scorecardRepository.findById(22L)).thenReturn(Optional.of(scorecard));
+        when(playerRepository.findById(8L)).thenReturn(Optional.of(second));
+        when(playerRepository.findById(9L)).thenReturn(Optional.of(third));
+        when(scorecardRepository.findById(23L)).thenReturn(Optional.of(secondCard));
+        when(scorecardRepository.findById(24L)).thenReturn(Optional.of(thirdCard));
         when(roundTeamRepository.findByRound_IdOrderByTeamNumberAsc(1L)).thenReturn(List.of());
 
-        service.saveTeams(1L, request(1, "Alpha", 7L, 22L, 1, null));
+        SaveRoundTeamsRequest threePlayers = request(1, "Alpha", 7L, 22L, 1, null);
+        threePlayers.getTeams().getFirst().getPlayers().add(request(1, "Alpha", 8L, 23L, 2, null).getTeams().getFirst().getPlayers().getFirst());
+        threePlayers.getTeams().getFirst().getPlayers().add(request(1, "Alpha", 9L, 24L, 3, null).getTeams().getFirst().getPlayers().getFirst());
+        service.saveTeams(1L, threePlayers);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Iterable<RoundTeamException>> captor = ArgumentCaptor.forClass(Iterable.class);

@@ -108,6 +108,21 @@ class RoundCompletionServiceTest {
         order.verify(f.futureHandicaps).refreshAfter(f.round);
     }
 
+    @Test
+    void cannotFinalizeDirectlyWhenShortTeamExceptionIsMissingOrInvalid() {
+        Fixture f = new Fixture();
+        when(f.capabilityService.getCapabilities(f.round)).thenReturn(
+                new RoundEventCapabilityService.RoundEventCapabilities(true, false, false, false, true, false, 4));
+        Scorecard card = scorecard(f.round, 11L, ScorecardParticipationStatus.ACTIVE, null, 18);
+        f.prepare(List.of(card), holeScores(card, 18));
+        when(f.teamReadiness.calculateTeamsReady(any(), anyList(), anyList(), anyList(), anyList())).thenReturn(false);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> f.service.finalizeRound(13L));
+        assertTrue(error.getMessage().contains("competition teams are ready"));
+        verify(f.round, never()).setFinalized(true);
+        verifyNoInteractions(f.history, f.prizeService, f.futureHandicaps);
+    }
+
     private static void assertIncompleteRound(Fixture f, Scorecard incomplete) {
         IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> f.service.finalizeRound(13L));
@@ -223,12 +238,14 @@ class RoundCompletionServiceTest {
         private final FutureRoundHandicapRefreshService futureHandicaps = mock(FutureRoundHandicapRefreshService.class);
         private final RoundScoreReadinessService readinessService = new RoundScoreReadinessService(
                 teamHoleScoreRepository, holeScoreRepository, mock(RoundTeeResolver.class), capabilityService);
+        private final RoundTeamReadinessService teamReadiness = mock(RoundTeamReadinessService.class);
         private final RoundCompletionService service = new RoundCompletionService(
                 roundRepository, roundTeamRepository, scorecardRepository,
                 history, mock(ScorecardHandicapService.class), tripService, mock(RoundGameScoringService.class),
-                prizeService, entityManager, mock(TripEditingGuardService.class), capabilityService, readinessService, futureHandicaps);
+                prizeService, entityManager, mock(TripEditingGuardService.class), capabilityService, readinessService, futureHandicaps, teamReadiness);
 
         private Fixture() {
+            when(teamReadiness.calculateTeamsReady(any(), anyList(), anyList(), anyList(), anyList())).thenReturn(true);
             Trip trip = mock(Trip.class);
             when(round.getId()).thenReturn(13L);
             when(round.getTrip()).thenReturn(trip);

@@ -16,6 +16,10 @@ import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.repository.RoundTeamPlayerRepository;
 import com.myrtletrip.round.repository.RoundTeamRepository;
 import com.myrtletrip.trip.service.TripEditingGuardService;
+import com.myrtletrip.round.service.RoundEventCapabilityService;
+import com.myrtletrip.round.service.RoundScoreReadinessService;
+import com.myrtletrip.scoreentry.entity.Scorecard;
+import com.myrtletrip.scoreentry.repository.ScorecardRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +39,9 @@ public class RoundTeamExceptionService {
     private final PlayerRepository playerRepository;
     private final RoundTeamExceptionRepository exceptionRepository;
     private final TripEditingGuardService tripEditingGuardService;
+    private final RoundEventCapabilityService capabilities;
+    private final RoundScoreReadinessService scoreReadiness;
+    private final ScorecardRepository scorecardRepository;
 
     public RoundTeamExceptionService(
             RoundRepository roundRepository,
@@ -42,7 +49,10 @@ public class RoundTeamExceptionService {
             RoundTeamPlayerRepository roundTeamPlayerRepository,
             PlayerRepository playerRepository,
             RoundTeamExceptionRepository exceptionRepository,
-            TripEditingGuardService tripEditingGuardService
+            TripEditingGuardService tripEditingGuardService,
+            RoundEventCapabilityService capabilities,
+            RoundScoreReadinessService scoreReadiness,
+            ScorecardRepository scorecardRepository
     ) {
         this.roundRepository = roundRepository;
         this.roundTeamRepository = roundTeamRepository;
@@ -50,6 +60,9 @@ public class RoundTeamExceptionService {
         this.playerRepository = playerRepository;
         this.exceptionRepository = exceptionRepository;
         this.tripEditingGuardService = tripEditingGuardService;
+        this.capabilities = capabilities;
+        this.scoreReadiness = scoreReadiness;
+        this.scorecardRepository = scorecardRepository;
     }
 
     @Transactional(readOnly = true)
@@ -90,6 +103,22 @@ public class RoundTeamExceptionService {
             configureExtraShotRotation(exception, request);
         }
 
+        if (Boolean.TRUE.equals(exception.getActive())) {
+            String problem = validationError(round, exception, scorecardRepository.findByRound_Id(roundId));
+            if (problem != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, problem);
+            }
+            for (RoundTeamException other : exceptionRepository.findByRound_IdAndActiveTrueOrderByRoundTeam_TeamNumberAscIdAsc(roundId)) {
+                if (exception.getId() != null && exception.getId().equals(other.getId())) continue;
+                if (other.getRoundTeam() != null && targetTeam.getId().equals(other.getRoundTeam().getId())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This team already has an active exception.");
+                }
+                if (exception.getGhostPlayer() != null && other.getGhostPlayer() != null
+                        && exception.getGhostPlayer().getId().equals(other.getGhostPlayer().getId())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This player is already assigned as a ghost player for another team in this round.");
+                }
+            }
+        }
         return toResponse(exceptionRepository.save(exception));
     }
 
@@ -158,6 +187,10 @@ public class RoundTeamExceptionService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team exception not found: " + id));
             if (existing.getRound() == null || existing.getRound().getId() == null || !existing.getRound().getId().equals(round.getId())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Team exception does not belong to round " + round.getId() + ".");
+            }
+            if (existing.getRoundTeam() == null || !targetTeam.getId().equals(existing.getRoundTeam().getId())
+                    || existing.getExceptionType() != exceptionType) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot move an exception to another team or change its type.");
             }
             return existing;
         }
@@ -234,6 +267,53 @@ public class RoundTeamExceptionService {
     public int countTeamPlayers(Long teamId) {
         List<RoundTeamPlayer> players = roundTeamPlayerRepository.findByRoundTeam_IdOrderByPlayerOrderAsc(teamId);
         return players == null ? 0 : players.size();
+    }
+
+    /** Validate against current participation and team assignments, not just a saved exception row. */
+    @Transactional(readOnly = true)
+    public boolean hasInvalidActiveExceptions(Round round, List<Scorecard> scorecards) {
+        Set<Long> targetTeams = new HashSet<>();
+        for (RoundTeamException exception : exceptionRepository.findByRound_IdAndActiveTrueOrderByRoundTeam_TeamNumberAscIdAsc(round.getId())) {
+            if (validationError(round, exception, scorecards) != null
+                    || !targetTeams.add(exception.getRoundTeam().getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String validationError(Round round, RoundTeamException exception, List<Scorecard> scorecards) {
+        RoundEventCapabilityService.RoundEventCapabilities context = capabilities.getCapabilities(round);
+        RoundTeam target = exception.getRoundTeam();
+        if (target == null || !context.hasTeamEvent() || context.hasTwoManLowNetEvent()
+                || !Integer.valueOf(4).equals(context.expectedTeamSize())) {
+            return "Short-team exceptions require a four-player team event.";
+        }
+        long members = scorecards.stream()
+                .filter(scoreReadiness::isActiveScorecard)
+                .filter(card -> card.getTeam() != null && target.getId().equals(card.getTeam().getId()))
+                .count();
+        if (members != 3) {
+            return "A short-team exception requires exactly three participating players.";
+        }
+
+        if (context.hasScrambleEvent()) {
+            return exception.getExceptionType() == RoundTeamExceptionType.EXTRA_SHOT_ROTATION
+                    ? null : "A short scramble team requires extra-shot rotation, not a ghost player.";
+        }
+        if (exception.getExceptionType() != RoundTeamExceptionType.GHOST_PLAYER) {
+            return "A short net team requires a ghost player, not extra-shot rotation.";
+        }
+        if (exception.getGhostPlayer() == null || exception.getGhostSourceTeam() == null
+                || target.getId().equals(exception.getGhostSourceTeam().getId())) {
+            return "Select a ghost player from another team.";
+        }
+        boolean validSource = scorecards.stream()
+                .filter(scoreReadiness::isActiveScorecard)
+                .anyMatch(card -> card.getPlayer() != null
+                        && exception.getGhostPlayer().getId().equals(card.getPlayer().getId())
+                        && card.getTeam() != null && exception.getGhostSourceTeam().getId().equals(card.getTeam().getId()));
+        return validSource ? null : "The ghost player is no longer a participating member of the selected source team.";
     }
 
     public boolean hasDuplicateGhostAssignments(Long roundId) {

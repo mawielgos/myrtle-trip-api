@@ -214,7 +214,15 @@ public class RoundTeamCommandService {
 
             List<Long> savedPlayerIds = new ArrayList<>(savedPlayerIdsByTeamNumber.getOrDefault(snapshot.teamNumber(), List.of()));
             savedPlayerIds.sort(Long::compareTo);
-            if (!savedPlayerIds.equals(snapshot.sortedPlayerIds())) continue;
+            if (resolveExpectedTeamSize(round) != 4 || savedPlayerIds.size() != 3
+                    || !savedPlayerIds.equals(snapshot.sortedPlayerIds())) continue;
+            if (snapshot.ghostPlayerId() != null) {
+                // Reconfirm the source golfer if their team assignment changed.
+                if (snapshot.ghostSourceTeamNumber() == null
+                        || snapshot.teamNumber().equals(snapshot.ghostSourceTeamNumber())
+                        || !savedPlayerIdsByTeamNumber.getOrDefault(snapshot.ghostSourceTeamNumber(), List.of())
+                                .contains(snapshot.ghostPlayerId())) continue;
+            }
 
             RoundTeamException restored = new RoundTeamException();
             restored.setRound(round);

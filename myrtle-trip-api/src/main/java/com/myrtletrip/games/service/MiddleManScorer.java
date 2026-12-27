@@ -25,7 +25,11 @@ public class MiddleManScorer extends AbstractTeamGameScorer {
         RoundGameResult result = createBaseResult(data);
 
         for (TeamScoringData team : data.getTeams()) {
-            requireExactPlayerCount(team, 4, "Middle Man");
+            int candidateCount = MiddleManHoleScores.rosterCandidates(team).size();
+            if (candidateCount != 4) {
+                throw new IllegalStateException("Middle Man requires exactly 4 scoring candidates per team. "
+                        + "teamId=" + team.getTeamId() + ", actual=" + candidateCount);
+            }
 
             TeamGameResult teamResult = findTeamResult(result, team.getTeamId());
 
@@ -44,9 +48,11 @@ public class MiddleManScorer extends AbstractTeamGameScorer {
                 }
                 if (!netPars.isEmpty()) {
                     holeResult.setMiddleManNetPars(netPars);
-                    holeResult.setCountedPlayerIds(List.of(scores.get(1).player().getPlayerId(),
-                            scores.get(2).player().getPlayerId()));
                 }
+                // These are the actual middle two NET candidates, including a
+                // counted ghost donor even when there is no withdrawal substitute.
+                holeResult.setCountedPlayerIds(List.of(scores.get(1).player().getPlayerId(),
+                        scores.get(2).player().getPlayerId()));
             }
         }
 
