@@ -1,0 +1,110 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GEM DEV only - invitation-only Cognito Essentials managed login for local authentication verification.
+
+Parameters:
+  MfaMode:
+    Type: String
+    Default: OPTIONAL
+    AllowedValues:
+      - OPTIONAL
+      - 'ON'
+    Description: Choose ON temporarily to enroll the sole initial administrator; return to OPTIONAL before inviting Commissioners.
+
+Resources:
+  DevUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: gem-dev-user-pool
+      UserPoolTier: ESSENTIALS
+      # DEV test stack can roll back cleanly if a later resource fails.
+      DeletionProtection: INACTIVE
+      IssuerConfiguration:
+        Type: ORIGINAL
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+      MfaConfiguration: !Ref MfaMode
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      UserPoolTags:
+        Application: GEM
+        Environment: DEV
+
+  DevAppClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref DevUserPool
+      ClientName: gem-dev-backend
+      GenerateSecret: true
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs:
+        - 'http://localhost:8082/login/oauth2/code/cognito'
+      LogoutURLs:
+        - 'http://localhost:8082/signed-out'
+      AccessTokenValidity: 30
+      IdTokenValidity: 30
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      ReadAttributes:
+        - email
+        - email_verified
+
+  DevDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref DevUserPool
+      Domain: !Sub 'gem-dev-${AWS::AccountId}-${AWS::Region}'
+      ManagedLoginVersion: 2
+
+  DevManagedLoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    DependsOn: DevDomain
+    Properties:
+      UserPoolId: !Ref DevUserPool
+      ClientId: !Ref DevAppClient
+      UseCognitoProvidedValues: true
+
+Outputs:
+  Region:
+    Value: !Ref AWS::Region
+  UserPoolId:
+    Value: !Ref DevUserPool
+  AppClientId:
+    Value: !Ref DevAppClient
+  DomainPrefix:
+    Value: !Ref DevDomain
+  Issuer:
+    Value: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${DevUserPool}'
+  LoginTestUrl:
+    Value: 'http://localhost:8082/'

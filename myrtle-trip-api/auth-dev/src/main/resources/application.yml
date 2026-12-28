@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: gem-cognito-dev
+  main:
+    banner-mode: "off"
+
+server:
+  # Loopback-only diagnostic server, never deploy this harness.
+  address: 127.0.0.1
+  port: 8082
+  forward-headers-strategy: none
+  servlet:
+    session:
+      timeout: 15m
+      cookie:
+        name: GEM_AUTH_DEV_SESSION
+        http-only: true
+        same-site: lax
+        secure: false  # localhost diagnostic only; HTTPS/Secure mandatory for production.
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never

@@ -1,0 +1,75 @@
+package com.myrtletrip.authdev;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.util.HtmlUtils;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Instant;
+import java.util.Map;
+
+@RestController
+class CognitoDevController {
+    private final CognitoDevSettings settings;
+
+    CognitoDevController(CognitoDevSettings settings) {
+        this.settings = settings;
+    }
+
+    @GetMapping(value = "/", produces = MediaType.TEXT_HTML_VALUE)
+    String home(@RequestAttribute("_csrf") CsrfToken csrf) {
+        return """
+                <!doctype html><html lang="en"><head><meta charset="utf-8">
+                <title>GEM DEV authentication</title></head><body>
+                <h1>GEM DEV authentication test</h1>
+                <p>Local Cognito sign-in verification only. No event or player data is available.</p>
+                <p><a href="/oauth2/authorization/cognito">Sign in with Cognito</a></p>
+                <p><a href="/api/auth/session">Check session</a></p>
+                <form method="post" action="/logout">
+                  <input type="hidden" name="%s" value="%s">
+                  <button type="submit">Sign out</button>
+                </form>
+                </body></html>
+                """.formatted(HtmlUtils.htmlEscape(csrf.getParameterName()), HtmlUtils.htmlEscape(csrf.getToken()));
+    }
+
+    @GetMapping("/api/auth/session")
+    ResponseEntity<?> session(@AuthenticationPrincipal OidcUser principal) {
+        try {
+            if (principal == null) return unauthorized();
+            var identity = CognitoIdentity.from(principal.getIdToken(), settings, Instant.now());
+            return ResponseEntity.ok(new SessionView(true, false,
+                    identity.issuer(), identity.subject(), identity.verifiedEmail(),
+                    "Identity verified. GEM group permissions are not enabled in this harness."));
+        } catch (RuntimeException ex) {
+            return unauthorized();
+        }
+    }
+
+    @GetMapping(value = "/signed-out", produces = MediaType.TEXT_HTML_VALUE)
+    String signedOut() {
+        return """
+                <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Signed out</title></head>
+                <body><h1>Signed out of GEM DEV</h1><p><a href="/">Return to login test</a></p></body></html>
+                """;
+    }
+
+    @GetMapping("/auth-error")
+    ResponseEntity<?> authError() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                "authenticated", false, "message", "Sign-in was not completed. Return to http://localhost:8082/ to retry."));
+    }
+
+    private static ResponseEntity<?> unauthorized() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("authenticated", false));
+    }
+
+    record SessionView(boolean authenticated, boolean gemGroupAccess, String issuer,
+                       String subject, String verifiedEmail, String message) {}
+}

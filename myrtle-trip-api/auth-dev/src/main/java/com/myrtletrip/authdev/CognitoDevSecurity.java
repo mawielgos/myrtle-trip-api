@@ -1,0 +1,105 @@
+package com.myrtletrip.authdev;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
+import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+
+import java.time.Instant;
+import java.util.List;
+
+@Configuration(proxyBeanMethods = false)
+@EnableWebSecurity
+class CognitoDevSecurity {
+    @Bean
+    CognitoDevSettings settings(Environment env) {
+        return CognitoDevSettings.from(env);
+    }
+
+    @Bean
+    ClientRegistrationRepository registrations(CognitoDevSettings settings) {
+        // Explicit known Cognito endpoints and fixed localhost callback.
+        // Spring Security verifies ID token signature, issuer, audience, state and nonce.
+        var registration = ClientRegistration.withRegistrationId("cognito")
+                .clientId(settings.clientId())
+                .clientSecret(settings.clientSecret())
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(CognitoDevSettings.CALLBACK)
+                .scope("openid", "email")
+                .issuerUri(settings.issuer())
+                .authorizationUri(settings.domain() + "/oauth2/authorize")
+                .tokenUri(settings.domain() + "/oauth2/token")
+                .jwkSetUri(settings.issuer() + "/.well-known/jwks.json")
+                .userInfoUri(settings.domain() + "/oauth2/userInfo")
+                .userNameAttributeName("sub")
+                .clientName("GEM DEV Cognito")
+                .clientSettings(ClientRegistration.ClientSettings.builder().requireProofKey(true).build())
+                .build();
+        return new InMemoryClientRegistrationRepository(registration);
+    }
+
+    @Bean
+    HttpSessionOAuth2AuthorizedClientRepository authorizedClients() {
+        // Provider tokens remain in the server-side session, never localStorage
+        // or a browser-facing response. Session invalidation discards them.
+        return new HttpSessionOAuth2AuthorizedClientRepository();
+    }
+
+    @Bean
+    SecurityFilterChain security(HttpSecurity http, CognitoDevSettings settings,
+                                 HttpSessionOAuth2AuthorizedClientRepository authorizedClients) throws Exception {
+        http.authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/", "/signed-out", "/auth-error",
+                                "/oauth2/authorization/cognito", "/login/oauth2/code/cognito").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/session").authenticated()
+                        .anyRequest().denyAll())
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .oauth2Login(login -> login
+                        .loginPage("/")
+                        .defaultSuccessUrl("/api/auth/session", true)
+                        .failureUrl("/auth-error")
+                        .authorizedClientRepository(authorizedClients)
+                        .userInfoEndpoint(user -> user.oidcUserService(verifyCognitoIdentity(settings))))
+                // CSRF remains enabled. Spring provides a POST confirmation on GET /logout.
+                .logout(logout -> logout.logoutUrl("/logout")
+                        .invalidateHttpSession(true)
+                        .clearAuthentication(true)
+                        .deleteCookies("GEM_AUTH_DEV_SESSION")
+                        .logoutSuccessHandler((request, response, authentication) ->
+                                response.sendRedirect(settings.logoutUrl())));
+        return http.build();
+    }
+
+    private static OAuth2UserService<OidcUserRequest, OidcUser> verifyCognitoIdentity(CognitoDevSettings settings) {
+        return request -> {
+            try {
+                CognitoIdentity.from(request.getIdToken(), settings, Instant.now());
+            } catch (RuntimeException ex) {
+                throw new OAuth2AuthenticationException(new OAuth2Error("invalid_id_token"),
+                        "Cognito identity verification failed.");
+            }
+            // No directory/role lookup from claims, no extra UserInfo API fetch.
+            return new DefaultOidcUser(List.of(new SimpleGrantedAuthority("OIDC_USER")),
+                    request.getIdToken(), "sub");
+        };
+    }
+}
