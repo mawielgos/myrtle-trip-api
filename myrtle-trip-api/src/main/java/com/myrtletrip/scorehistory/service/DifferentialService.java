@@ -1,9 +1,9 @@
 package com.myrtletrip.scorehistory.service;
 
+import com.myrtletrip.handicap.service.HandicapRounding;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 @Service
 public class DifferentialService {
@@ -13,9 +13,14 @@ public class DifferentialService {
             return BigDecimal.ZERO;
         }
 
-        return BigDecimal.valueOf(adjustedScore)
+        return calculateRounded(adjustedScore, courseRating, slope);
+    }
+
+    /** GEM full-round differential (no PCC adjustment); round the exact quotient only once. */
+    public static BigDecimal calculateRounded(int adjustedScore, BigDecimal courseRating, int slope) {
+        BigDecimal numerator = BigDecimal.valueOf(adjustedScore)
                 .subtract(courseRating)
-                .multiply(BigDecimal.valueOf(113))
-                .divide(BigDecimal.valueOf(slope), 1, RoundingMode.HALF_UP);
+                .multiply(BigDecimal.valueOf(113));
+        return HandicapRounding.divideToTenth(numerator, BigDecimal.valueOf(slope));
     }
 }

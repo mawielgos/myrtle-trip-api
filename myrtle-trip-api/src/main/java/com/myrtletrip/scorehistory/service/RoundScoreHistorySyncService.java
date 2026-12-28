@@ -20,7 +20,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.List;
 import java.util.Optional;
 
@@ -107,13 +106,26 @@ public class RoundScoreHistorySyncService {
                 .findByRound_IdAndPlayer_Id(round.getId(), scorecard.getPlayer().getId());
 
         ScoreHistoryEntry entry = existingOpt.orElseGet(ScoreHistoryEntry::new);
+        BigDecimal rating = RoundTeeSnapshot.rating(effectiveRoundTee, gender);
+        Integer slope = RoundTeeSnapshot.slope(effectiveRoundTee, gender);
+        // An authorized correction can re-sync every golfer in a round. Preserve an
+        // existing full-round differential when its calculation inputs did not change.
+        // In particular, do not silently re-round legacy three-decimal history.
+        boolean unchangedFullRound = holesPlayed == 18 && entry.getDifferential() != null
+                && entry.getPartialRoundSignature() == null
+                && !Boolean.TRUE.equals(entry.getManualDifferentialRequired())
+                && (entry.getHolesPlayed() == null || entry.getHolesPlayed() == 18)
+                && Objects.equals(entry.getAdjustedGrossScore(), scorecard.getAdjustedGrossScore())
+                && rating != null && entry.getCourseRating() != null
+                && rating.compareTo(entry.getCourseRating()) == 0
+                && Objects.equals(entry.getSlope(), slope);
         entry.setPlayer(scorecard.getPlayer());
         entry.setRound(round);
         entry.setCourse(round.getCourse());
         entry.setScoreDate(round.getRoundDate());
         entry.setCourseName(round.getCourse().getName());
-        entry.setCourseRating(RoundTeeSnapshot.rating(effectiveRoundTee, gender));
-        entry.setSlope(RoundTeeSnapshot.slope(effectiveRoundTee, gender));
+        entry.setCourseRating(rating);
+        entry.setSlope(slope);
         entry.setGrossScore(scorecard.getGrossScore());
         entry.setAdjustedGrossScore(scorecard.getAdjustedGrossScore());
         if (partialSignature != null) {
@@ -124,8 +136,10 @@ public class RoundScoreHistorySyncService {
                 entry.setManualDifferentialRequired(true);
             }
         } else {
-            entry.setDifferential(calculateDifferential(scorecard.getAdjustedGrossScore(),
-                    entry.getCourseRating(), entry.getSlope()));
+            BigDecimal calculated = calculateDifferential(scorecard.getAdjustedGrossScore(), rating, slope);
+            if (!unchangedFullRound) {
+                entry.setDifferential(calculated);
+            }
             entry.setManualDifferentialRequired(false);
         }
         entry.setPartialRoundSignature(partialSignature);
@@ -214,10 +228,6 @@ public class RoundScoreHistorySyncService {
             throw new IllegalArgumentException("slope must be > 0");
         }
 
-        BigDecimal numerator = BigDecimal.valueOf(adjustedGrossScore)
-                .subtract(rating)
-                .multiply(BigDecimal.valueOf(113));
-
-        return numerator.divide(BigDecimal.valueOf(slope), 3, RoundingMode.HALF_UP);
+        return DifferentialService.calculateRounded(adjustedGrossScore, rating, slope);
     }
 }

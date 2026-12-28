@@ -25,13 +25,22 @@ class TripGhinFixServiceTest {
         Fixture f = new Fixture();
         assertEquals(1, f.service.getOutstandingFixes(1L).size());
         var result = f.service.saveFix(1L, 33L, request("score-signature"));
-        assertEquals(new BigDecimal("8.400"), result.getDifferential());
+        assertEquals(new BigDecimal("8.4"), result.getDifferential());
         assertFalse(result.getManualDifferentialRequired());
         verify(f.guard).assertCorrectionAllowed(f.trip);
         var order = inOrder(f.history, f.future);
         order.verify(f.history).save(f.entry);
         order.verify(f.history).flush();
         order.verify(f.future).refreshAfter(f.round);
+    }
+
+    @Test
+    void newManualDifferentialUsesOneDecimalWithSignedHalfwayRounding() {
+        Fixture f = new Fixture();
+        SaveGhinFixRequest request = request("score-signature");
+        request.setDifferential(new BigDecimal("-1.55"));
+        var result = f.service.saveFix(1L, 33L, request);
+        assertEquals(new BigDecimal("-1.5"), result.getDifferential());
     }
 
     @Test

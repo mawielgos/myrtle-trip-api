@@ -1,5 +1,6 @@
 package com.myrtletrip.scorehistory.service;
 
+import com.myrtletrip.handicap.service.HandicapRounding;
 import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.player.repository.PlayerRepository;
 import com.myrtletrip.scorehistory.dto.ManualScoreHistoryEntryResponse;
@@ -200,10 +201,9 @@ public class ManualScoreHistoryCommandService {
         entry.setAdjustedGrossScore(adjustedGrossScore);
 
         BigDecimal differential = request.getDifferential();
-        if (differential == null) {
-            differential = calculateDifferential(adjustedGrossScore, request.getCourseRating(), request.getSlope());
-        }
-        entry.setDifferential(roundOneDecimal(differential));
+        entry.setDifferential(differential == null
+                ? DifferentialService.calculateRounded(adjustedGrossScore, entry.getCourseRating(), entry.getSlope())
+                : HandicapRounding.roundToTenth(differential));
 
         entry.setSourceType(SOURCE_TYPE_GHIN_FROZEN);
         entry.setIncludedInMyrtleCalc(request.getIncludedInMyrtleCalc() == null ? Boolean.TRUE : request.getIncludedInMyrtleCalc());
@@ -251,10 +251,9 @@ public class ManualScoreHistoryCommandService {
         entry.setAdjustedGrossScore(adjustedGrossScore);
 
         BigDecimal differential = request.getDifferential();
-        if (differential == null) {
-            differential = calculateDifferential(adjustedGrossScore, request.getCourseRating(), request.getSlope());
-        }
-        entry.setDifferential(roundOneDecimal(differential));
+        entry.setDifferential(differential == null
+                ? DifferentialService.calculateRounded(adjustedGrossScore, entry.getCourseRating(), entry.getSlope())
+                : HandicapRounding.roundToTenth(differential));
 
         entry.setIncludedInMyrtleCalc(request.getIncludedInMyrtleCalc() == null ? Boolean.TRUE : request.getIncludedInMyrtleCalc());
         entry.setHolesPlayed(request.getHolesPlayed() == null ? 18 : request.getHolesPlayed());
@@ -506,16 +505,6 @@ public class ManualScoreHistoryCommandService {
             return "Unknown Course";
         }
         return courseName.trim();
-    }
-
-    private BigDecimal calculateDifferential(Integer adjustedGrossScore, BigDecimal courseRating, Integer slope) {
-        BigDecimal adjusted = BigDecimal.valueOf(adjustedGrossScore.longValue());
-        BigDecimal slopeValue = BigDecimal.valueOf(slope.longValue());
-
-        return adjusted
-                .subtract(courseRating)
-                .multiply(BigDecimal.valueOf(113L))
-                .divide(slopeValue, 3, RoundingMode.HALF_UP);
     }
 
     private BigDecimal roundOneDecimal(BigDecimal value) {

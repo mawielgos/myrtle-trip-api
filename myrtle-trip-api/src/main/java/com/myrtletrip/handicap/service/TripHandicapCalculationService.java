@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
@@ -98,9 +97,10 @@ public class TripHandicapCalculationService {
                     .sorted(Comparator.comparing(ScoreHistoryEntry::getDifferential)
                             .thenComparing(ScoreHistoryEntry::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                     .limit(count).toList();
-            BigDecimal index = used.isEmpty() ? null : used.stream().map(ScoreHistoryEntry::getDifferential)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add)
-                    .divide(BigDecimal.valueOf(used.size()), 1, RoundingMode.HALF_UP);
+            BigDecimal index = used.isEmpty() ? null : HandicapRounding.divideToTenth(
+                    used.stream().map(ScoreHistoryEntry::getDifferential)
+                            .reduce(BigDecimal.ZERO, BigDecimal::add),
+                    BigDecimal.valueOf(used.size()));
             return new HistorySelection(window, used, index, eligible.size());
         }
 
@@ -330,7 +330,7 @@ public class TripHandicapCalculationService {
         BigDecimal sum = lowestDifferentials.stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        return sum.divide(BigDecimal.valueOf(lowestDifferentials.size()), 1, RoundingMode.HALF_UP);
+        return HandicapRounding.divideToTenth(sum, BigDecimal.valueOf(lowestDifferentials.size()));
     }
 
     private BigDecimal calculateDbScoreHistoryIndexFromDifferentials(List<BigDecimal> differentials) {
@@ -352,7 +352,7 @@ public class TripHandicapCalculationService {
                 .limit(numberToUse)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        return sum.divide(BigDecimal.valueOf(numberToUse), 1, RoundingMode.HALF_UP);
+        return HandicapRounding.divideToTenth(sum, BigDecimal.valueOf(numberToUse));
     }
 
     private static int determineWhsDifferentialsToUse(int scoreCount) {

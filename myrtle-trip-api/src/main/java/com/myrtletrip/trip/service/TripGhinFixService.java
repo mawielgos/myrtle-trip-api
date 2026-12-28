@@ -1,5 +1,6 @@
 package com.myrtletrip.trip.service;
 
+import com.myrtletrip.handicap.service.HandicapRounding;
 import com.myrtletrip.player.entity.Player;
 import com.myrtletrip.round.repository.RoundRepository;
 import com.myrtletrip.round.service.FutureRoundHandicapRefreshService;
@@ -17,7 +18,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -82,7 +82,7 @@ public class TripGhinFixService {
         }
 
         BigDecimal normalizedDifferential =
-                request.getDifferential().setScale(3, RoundingMode.HALF_UP);
+                HandicapRounding.roundToTenth(request.getDifferential());
 
         ScoreHistoryEntry entry = scoreHistoryEntryRepository
                 .findByIdAndHandicapGroupCodeAndSourceType(scoreHistoryEntryId, trip.getTripCode(), SOURCE_GHIN_FROZEN)

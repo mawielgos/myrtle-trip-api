@@ -161,6 +161,36 @@ class ManualScoreHistoryServiceTest {
     }
 
     @Test
+    void manualCreateAndUpdateRoundOnceAndRespectSuppliedOfficialDifferential() {
+        Trip trip = mockTrip(10L, "MB2027");
+        Player player = player(5L, "Mike Player");
+        TripPlayer tripPlayer = new TripPlayer();
+        tripPlayer.setTrip(trip);
+        tripPlayer.setPlayer(player);
+        LocalDate date = LocalDate.of(2026, 9, 1);
+        when(tripRepository.findById(10L)).thenReturn(Optional.of(trip));
+        when(tripPlayerRepository.findByTrip_IdAndPlayer_Id(10L, 5L)).thenReturn(Optional.of(tripPlayer));
+        when(playerRepository.findById(5L)).thenReturn(Optional.of(player));
+        when(scoreHistoryEntryRepository.save(any(ScoreHistoryEntry.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        var initial = request(5L, date, "Test", "69.1", 105, 75);
+        assertEquals(new BigDecimal("6.3"), service.createManualEntry(10L, initial).getDifferential());
+
+        ScoreHistoryEntry existing = score(player, date, "Test", "69.1", 105, 75, 75, "6.350", 1);
+        when(scoreHistoryEntryRepository.findByIdAndHandicapGroupCodeAndSourceType(
+                77L, "MB2027", ManualScoreHistoryService.SOURCE_TYPE_GHIN_FROZEN))
+                .thenReturn(Optional.of(existing));
+        var changed = request(5L, date, "Test", "69.3", 106, 64);
+        assertEquals(new BigDecimal("-5.6"), service.updateManualEntry(10L, 77L, changed).getDifferential());
+
+        // An official partial-round differential is authoritative, not derived from total strokes.
+        changed.setHolesPlayed(9);
+        changed.setDifferential(new BigDecimal("-2.3"));
+        assertEquals(new BigDecimal("-2.3"), service.updateManualEntry(10L, 77L, changed).getDifferential());
+    }
+
+    @Test
     void createManualEntry_shouldRejectPlayerWhoIsNotOnTrip() {
         Trip trip = mockTrip(10L, "MB2027");
         SaveManualScoreHistoryEntryRequest request = request(99L, LocalDate.of(2026, 9, 1), "Pinehurst", "72.5", 125, 90);

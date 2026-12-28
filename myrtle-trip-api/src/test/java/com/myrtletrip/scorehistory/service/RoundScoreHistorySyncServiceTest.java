@@ -91,9 +91,50 @@ class RoundScoreHistorySyncServiceTest {
         f.service.syncFinalizedScorecard(f.card);
         assertSame(entry, f.entry);
         assertEquals(18, entry.getHolesPlayed());
-        assertEquals(new BigDecimal("3.000"), entry.getDifferential());
+        assertEquals(new BigDecimal("3.0"), entry.getDifferential());
         assertNull(entry.getPartialRoundSignature());
         assertFalse(entry.getManualDifferentialRequired());
+    }
+
+    @Test
+    void fullRoundUsesSingleStepRoundingAndKeepsUnchangedLegacyHistory() {
+        Fixture f = new Fixture(18);
+        f.card.setParticipationStatus(ScorecardParticipationStatus.ACTIVE);
+        f.card.setGrossScore(75);
+        f.card.setAdjustedGrossScore(75);
+        when(f.tee.getCourseRating()).thenReturn(new BigDecimal("69.1"));
+        when(f.tee.getSlope()).thenReturn(105);
+        f.service.syncFinalizedScorecard(f.card);
+        assertEquals(new BigDecimal("6.3"), f.entry.getDifferential());
+
+        // Simulate a row saved by the former three-decimal calculation.
+        f.entry.setDifferential(new BigDecimal("6.350"));
+        when(f.tee.getCourseRating()).thenReturn(new BigDecimal("69.10"));
+        f.service.syncFinalizedScorecard(f.card);
+        assertEquals(new BigDecimal("6.350"), f.entry.getDifferential());
+
+        // A changed adjusted score must use the new rounding policy.
+        f.card.setGrossScore(76);
+        f.card.setAdjustedGrossScore(76);
+        f.service.syncFinalizedScorecard(f.card);
+        assertEquals(new BigDecimal("7.4"), f.entry.getDifferential());
+
+        // Changed tee slope is also a changed differential input.
+        when(f.tee.getSlope()).thenReturn(113);
+        f.service.syncFinalizedScorecard(f.card);
+        assertEquals(new BigDecimal("6.9"), f.entry.getDifferential());
+    }
+
+    @Test
+    void fullRoundNegativeHalfwayRoundsNumericallyUpwards() {
+        Fixture f = new Fixture(18);
+        f.card.setParticipationStatus(ScorecardParticipationStatus.ACTIVE);
+        f.card.setGrossScore(64);
+        f.card.setAdjustedGrossScore(64);
+        when(f.tee.getCourseRating()).thenReturn(new BigDecimal("69.3"));
+        when(f.tee.getSlope()).thenReturn(106);
+        f.service.syncFinalizedScorecard(f.card);
+        assertEquals(new BigDecimal("-5.6"), f.entry.getDifferential());
     }
 
     private static class Fixture {

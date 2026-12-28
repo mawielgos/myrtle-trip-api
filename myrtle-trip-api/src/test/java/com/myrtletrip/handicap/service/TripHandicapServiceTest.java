@@ -242,6 +242,49 @@ class TripHandicapServiceTest {
         assertEquals(new BigDecimal("4.5"), service.calculateEventIndexAsOf(player, trip, date));
     }
 
+    @Test
+    void configuredEventUsesStoredLegacyPrecisionUntilHistoryAgesOut() {
+        Player player = player(110L, "DB_SCORE_HISTORY");
+        Trip trip = new Trip();
+        trip.setTripCode("T26");
+        trip.setDbHistoryWindowSize(4);
+        trip.setDbHistoryCountingScores(2);
+        LocalDate date = LocalDate.of(2026, 10, 3);
+        var first = score(1L, date.minusDays(1), "DB_HISTORY_FROZEN", "6.151", null);
+        var second = score(2L, date.minusDays(2), "DB_HISTORY_FROZEN", "6.251", null);
+        var entries = List.of(first, second,
+                score(3L, date.minusDays(3), "DB_HISTORY_FROZEN", "9.0", null),
+                score(4L, date.minusDays(4), "DB_HISTORY_FROZEN", "10.0", null));
+        when(scoreHistoryEntryRepository.findByPlayerAndSourceTypeIn(player, Set.of("DB_HISTORY_FROZEN")))
+                .thenReturn(entries);
+        when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
+                player, "T26", Set.of("GHIN_FROZEN", "TRIP_ROUND"))).thenReturn(List.of());
+
+        // Stored average = 6.201 -> 6.2. Pre-rounding history would give 6.25 -> 6.3.
+        assertEquals(new BigDecimal("6.2"), service.calculateEventIndexAsOf(player, trip, date));
+        assertEquals(new BigDecimal("6.151"), first.getDifferential());
+        assertEquals(new BigDecimal("6.251"), second.getDifferential());
+    }
+
+    @Test
+    void ghinIndexRoundsExactNegativeHalfNumericallyUpward() {
+        Player player = player(111L, "GHIN");
+        Trip trip = new Trip();
+        trip.setTripCode("T26");
+        LocalDate date = LocalDate.of(2026, 10, 3);
+        var entries = List.of(
+                score(1L, date.minusDays(1), "GHIN_FROZEN", "-1.6", 1),
+                score(2L, date.minusDays(2), "GHIN_FROZEN", "-1.5", 2),
+                score(3L, date.minusDays(3), "GHIN_FROZEN", "0.0", 3),
+                score(4L, date.minusDays(4), "GHIN_FROZEN", "1.0", 4),
+                score(5L, date.minusDays(5), "GHIN_FROZEN", "2.0", 5),
+                score(6L, date.minusDays(6), "GHIN_FROZEN", "3.0", 6));
+        when(scoreHistoryEntryRepository.findByPlayerAndHandicapGroupCodeAndSourceTypeIn(
+                player, "T26", Set.of("GHIN_FROZEN", "TRIP_ROUND"))).thenReturn(entries);
+        assertEquals(new BigDecimal("-1.5"), service.calculateEventIndexAsOf(player, trip, date));
+        assertEquals(new BigDecimal("-1.5"), service.calculateGhinTripIndex(player, "T26"));
+    }
+
     private Player player(Long id, String handicapMethod) {
         Player player = new Player();
         player.setId(id);

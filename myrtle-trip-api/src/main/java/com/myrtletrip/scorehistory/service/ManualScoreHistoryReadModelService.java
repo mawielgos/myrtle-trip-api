@@ -1,5 +1,6 @@
 package com.myrtletrip.scorehistory.service;
 
+import com.myrtletrip.handicap.service.HandicapRounding;
 import com.myrtletrip.scorehistory.dto.DbScoreHistoryImportCandidateResponse;
 import com.myrtletrip.scorehistory.dto.ManualScoreHistoryEntryResponse;
 import com.myrtletrip.scorehistory.entity.ScoreHistoryEntry;
@@ -106,7 +107,7 @@ public class ManualScoreHistoryReadModelService {
         response.setSlope(entry.getSlope());
         response.setGrossScore(entry.getGrossScore());
         response.setAdjustedGrossScore(entry.getAdjustedGrossScore());
-        response.setDifferential(roundOneDecimal(entry.getDifferential()));
+        response.setDifferential(HandicapRounding.roundToTenth(entry.getDifferential()));
         response.setIncludedInMyrtleCalc(entry.getIncludedInMyrtleCalc());
         response.setHolesPlayed(entry.getHolesPlayed());
 
