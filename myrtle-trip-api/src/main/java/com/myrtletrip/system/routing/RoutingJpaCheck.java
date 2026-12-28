@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -34,6 +35,7 @@ final class RoutingJpaCheck {
                        GroupDatabaseRouter.Identity commB,
                        UUID groupA, UUID groupB) throws SQLException {
         var scoped = new ScopedGroupDataSource(router);
+        var requestScope = new GroupRequestScope(scoped);
         noScope(scoped);
         var emfBean = new LocalContainerEntityManagerFactoryBean();
         emfBean.setPersistenceUnitName("gem-routing-fixture");
@@ -73,16 +75,39 @@ final class RoutingJpaCheck {
                 if (!hasSqlState(ex, "28000")) throw ex;
             }
 
-            require("Alpha Golfer|Alpha Event".equals(scoped.inGroup(commA, groupA,
-                    () -> tx.execute(status -> read(players, trips, jdbc)))), "JPA Alpha read differs.");
-            require("Bravo Golfer|Bravo Event".equals(scoped.inGroup(commB, groupB,
-                    () -> tx.execute(status -> read(players, trips, jdbc)))), "JPA Bravo read differs.");
+            // Real Spring JPA/JDBC work through the same explicit request
+            // selection seam that the servlet filter will use.
+            require("Alpha Golfer|Alpha Event".equals(requestScope.inRequest(commA, List.of(groupA.toString()),
+                    () -> tx.execute(status -> read(players, trips, jdbc)))), "JPA Alpha request read differs.");
+            require("Bravo Golfer|Bravo Event".equals(requestScope.inRequest(commB, List.of(groupB.toString()),
+                    () -> tx.execute(status -> read(players, trips, jdbc)))), "JPA Bravo request read differs.");
+            try {
+                requestScope.inRequest(admin, List.of(), () -> {
+                    throw new AssertionError("Request without explicit group reached a transaction.");
+                });
+                throw new AssertionError("Expected missing group denial.");
+            } catch (GroupRequestScope.InvalidSelection expected) { /* expected */ }
+            try {
+                requestScope.inRequest(null, List.of(groupA.toString()), () -> {
+                    throw new AssertionError("Anonymous request reached a transaction.");
+                });
+                throw new AssertionError("Expected anonymous denial.");
+            } catch (GroupRequestScope.Unauthenticated expected) { /* expected */ }
+            try {
+                requestScope.inRequest(new GroupDatabaseRouter.Identity(admin.issuer(), admin.subject()),
+                        List.of(groupA.toString()), () -> {
+                    throw new AssertionError("Admin without proven MFA reached a transaction.");
+                });
+                throw new AssertionError("Expected MFA denial.");
+            } catch (GroupDatabaseRouter.AccessDenied expected) { /* expected */ }
+            noScope(scoped);
+            System.out.println("Verified request selection over real Spring JPA: explicit group and verified login required before transaction.");
             // Same thread and same persistence unit must not reuse another group's entity ID.
             require("Alpha Golfer|Alpha Event".equals(scoped.inGroup(admin, groupA,
                     () -> tx.execute(status -> read(players, trips, jdbc)))), "JPA group switch leaked an entity.");
             try {
-                scoped.inGroup(commA, groupB, () -> {
-                    throw new AssertionError("Unauthorized group work reached transaction boundary.");
+                requestScope.inRequest(commA, List.of(groupB.toString()), () -> {
+                    throw new AssertionError("Unauthorized group request reached transaction boundary.");
                 });
                 throw new AssertionError("Expected Commissioner access denial.");
             } catch (GroupDatabaseRouter.AccessDenied expected) { /* expected */ }

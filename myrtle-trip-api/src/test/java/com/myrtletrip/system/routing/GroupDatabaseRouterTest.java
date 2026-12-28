@@ -66,9 +66,39 @@ class GroupDatabaseRouterTest {
         verify(permission).setString(2, "subject");
         verify(permission).setObject(3, GROUP);
         verify(permission).setString(4, SYSTEM);
+        verify(permission).setBoolean(5, false);
         verify(tenantConnection).setAutoCommit(false);
         verify(tenantConnection).commit();
         verify(tenantConnection).close();
+    }
+
+    @Test
+    void routingRequiresMfaForSystemAdminInSameRegistryQuery() throws SQLException {
+        var id = new GroupDatabaseRouter.Identity("issuer", "subject", true);
+        router.inGroup(id, GROUP, c -> "ok");
+        var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(registryConnection).prepareStatement(sql.capture());
+        assertTrue(sql.getValue().contains("AND (NOT a.system_admin OR ?)"));
+        assertTrue(sql.getValue().contains("AND (a.system_admin OR EXISTS"));
+        verify(permission).setBoolean(5, true);
+    }
+
+    @Test
+    void missingMfaBindsFalseAndRegistryDenialStopsTenantBorrow() throws SQLException {
+        assertFalse(USER.systemAdminMfaVerified());
+        when(route.next()).thenReturn(false);
+        assertThrows(GroupDatabaseRouter.AccessDenied.class, () -> router.inGroup(USER, GROUP, c -> fail()));
+        verify(permission).setBoolean(5, false);
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    void verifiedMfaDoesNotOverrideRegistryDenial() throws SQLException {
+        when(route.next()).thenReturn(false);
+        var id = new GroupDatabaseRouter.Identity("issuer", "subject", true);
+        assertThrows(GroupDatabaseRouter.AccessDenied.class, () -> router.inGroup(id, GROUP, c -> fail()));
+        verify(permission).setBoolean(5, true);
+        verifyNoInteractions(tenant);
     }
 
     @Test

@@ -26,7 +26,9 @@ public final class RoutingIsolationCheck {
     static final UUID COMM_A_ID = UUID.fromString("a8b8c2f9-bb8c-45ac-9270-b5f645ac0202");
     static final UUID COMM_B_ID = UUID.fromString("a8b8c2f9-bb8c-45ac-9270-b5f645ac0203");
     static final UUID DISABLED_ID = UUID.fromString("a8b8c2f9-bb8c-45ac-9270-b5f645ac0204");
-    private static final GroupDatabaseRouter.Identity ADMIN = new GroupDatabaseRouter.Identity(ISSUER, "admin");
+    // Synthetic verified MFA evidence, used ONLY by this guarded fixture main.
+    private static final GroupDatabaseRouter.Identity ADMIN = new GroupDatabaseRouter.Identity(ISSUER, "admin", true);
+    private static final GroupDatabaseRouter.Identity ADMIN_WITHOUT_MFA = new GroupDatabaseRouter.Identity(ISSUER, "admin");
     private static final GroupDatabaseRouter.Identity COMM_A = new GroupDatabaseRouter.Identity(ISSUER, "commissioner-a");
     private static final GroupDatabaseRouter.Identity COMM_B = new GroupDatabaseRouter.Identity(ISSUER, "commissioner-b");
     private static final GroupDatabaseRouter.Identity DISABLED = new GroupDatabaseRouter.Identity(ISSUER, "disabled");
@@ -97,6 +99,29 @@ public final class RoutingIsolationCheck {
             require("Bravo Golfer|Bravo Event".equals(router.inGroup(COMM_B, GROUP_B, RoutingIsolationCheck::readFixture)), "Bravo fixture differs.");
             require("Alpha Golfer|Alpha Event".equals(router.inGroup(ADMIN, GROUP_A, RoutingIsolationCheck::readFixture)), "System Admin Alpha access failed.");
             require("Bravo Golfer|Bravo Event".equals(router.inGroup(ADMIN, GROUP_B, RoutingIsolationCheck::readFixture)), "System Admin Bravo access failed.");
+            // Fixture admin is also a Commissioner for both groups. Absence
+            // of MFA must deny BOTH paths; Commissioner-only identities still work.
+            deny(() -> router.inGroup(ADMIN_WITHOUT_MFA, GROUP_A, RoutingIsolationCheck::mustNotRun));
+            deny(() -> router.inGroup(ADMIN_WITHOUT_MFA, GROUP_B, RoutingIsolationCheck::mustNotRun));
+            // Check a Commissioner promoted after login: the existing
+            // identity without MFA may no longer route, despite assignment.
+            try {
+                try (var c = systemPool.getConnection()) {
+                    require(execute(c, "UPDATE public.gem_admin_user SET system_admin=true WHERE admin_user_id=?", COMM_A_ID) == 1,
+                            "Fixture promotion failed.");
+                }
+                deny(() -> router.inGroup(COMM_A, GROUP_A, RoutingIsolationCheck::mustNotRun));
+                var promotedWithMfa = new GroupDatabaseRouter.Identity(ISSUER, "commissioner-a", true);
+                require("Bravo Golfer|Bravo Event".equals(router.inGroup(promotedWithMfa, GROUP_B, RoutingIsolationCheck::readFixture)),
+                        "Promoted fixture admin with MFA did not route.");
+            } finally {
+                try (var c = systemPool.getConnection()) {
+                    execute(c, "UPDATE public.gem_admin_user SET system_admin=false WHERE admin_user_id=?", COMM_A_ID);
+                }
+            }
+            require("Alpha Golfer|Alpha Event".equals(router.inGroup(COMM_A, GROUP_A, RoutingIsolationCheck::readFixture)),
+                    "Commissioner optional MFA failed after restoring role.");
+            System.out.println("Verified registry-atomic MFA enforcement, dual-role denial, and role changes without cached authorization.");
             deny(() -> router.inGroup(COMM_A, GROUP_B, RoutingIsolationCheck::mustNotRun));
             deny(() -> router.inGroup(COMM_B, GROUP_A, RoutingIsolationCheck::mustNotRun));
             deny(() -> router.inGroup(DISABLED, GROUP_A, RoutingIsolationCheck::mustNotRun));
@@ -201,6 +226,7 @@ public final class RoutingIsolationCheck {
         System.out.println("explicit selection, issuer/subject, Commissioner restrictions, System Admin access,");
         System.out.println("suspended/disabled/revoked access, missing/mismatched mappings and database identity.");
         System.out.println("MULTIGROUP-2B VERIFIED: V011 identity and scoped Spring JPA/JDBC transactions.");
+        System.out.println("MULTIGROUP-3C-1 VERIFIED: MFA-aware group authorization and explicit authenticated request scope.");
         System.out.println("Synthetic registry V001 and both group schemas V011 retained.");
         System.out.println("No ordinary application, DEV, PROD, existing E2E database or DEV registry was accessed.");
     }

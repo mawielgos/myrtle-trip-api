@@ -13,7 +13,19 @@ import java.util.UUID;
  * A client-supplied group ID is a selection, never permission.
  */
 public final class GroupDatabaseRouter {
-    public record Identity(String issuer, String subject) {
+    /**
+     * Request-scoped, server-verified identity. The MFA flag must come only
+     * from fresh signed Cognito authentication evidence, never a client
+     * request, an enrolment/preference flag, or a cached registry role.
+     * Synthetic fixture code may construct identities for local tests only.
+     */
+    public record Identity(String issuer, String subject, boolean systemAdminMfaVerified) {
+        // The older identity-only form is deliberately insufficient for a
+        // System Administrator, including a dual-role Commissioner.
+        public Identity(String issuer, String subject) {
+            this(issuer, subject, false);
+        }
+
         public Identity {
             if (issuer == null || issuer.isBlank() || subject == null || subject.isBlank()) {
                 throw new IllegalArgumentException("A verified issuer and subject are required.");
@@ -100,7 +112,9 @@ public final class GroupDatabaseRouter {
     }
 
     private GroupPool authorizedPool(Identity identity, UUID groupId) throws SQLException {
-        // Use one query to decide active identity, group status, assignment and mapping.
+        // One registry snapshot decides active identity, group status, MFA,
+        // assignment and mapping. A dual-role admin may not bypass MFA via an
+        // assignment. Checking this in SQL also handles role changes since login.
         // Same denial for unknown group, inactive user or missing permission.
         try (var connection = registry.getConnection();
              var statement = connection.prepareStatement("""
@@ -109,6 +123,7 @@ public final class GroupDatabaseRouter {
                      JOIN public.gem_admin_user a
                        ON a.identity_issuer=? AND a.identity_subject=? AND a.active
                      WHERE g.group_id=? AND g.status='ACTIVE' AND current_database()=?
+                       AND (NOT a.system_admin OR ?)
                        AND (a.system_admin OR EXISTS (
                            SELECT 1 FROM public.gem_group_commissioner c
                            WHERE c.group_id=g.group_id AND c.admin_user_id=a.admin_user_id))
@@ -117,6 +132,7 @@ public final class GroupDatabaseRouter {
             statement.setString(2, identity.subject());
             statement.setObject(3, groupId);
             statement.setString(4, registryDatabase);
+            statement.setBoolean(5, identity.systemAdminMfaVerified());
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) throw new AccessDenied();
                 String ref = rows.getString(1);
