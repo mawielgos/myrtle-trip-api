@@ -8,7 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone routing foundation. Not a Spring bean, HTTP endpoint or authentication mechanism.
+ * Shared routing authorization foundation. Not a Spring bean, HTTP endpoint or authentication mechanism.
  * Only trusted server-side code may construct an identity, after external authentication.
  * A client-supplied group ID is a selection, never permission.
  */
@@ -57,18 +57,12 @@ public final class GroupDatabaseRouter {
      * Registry and tenant transactions are deliberately separate.
      */
     public <T> T inGroup(Identity identity, UUID groupId, Work<T> work) throws SQLException {
-        if (identity == null || groupId == null) throw new AccessDenied();
         Objects.requireNonNull(work);
-        if (Boolean.TRUE.equals(executing.get())) {
-            throw new IllegalStateException("Nested group operations are not supported.");
-        }
-        executing.set(true);
-        try {
-            GroupPool pool = authorizedPool(identity, groupId);
+        return withAuthorizedPool(identity, groupId, pool -> {
             try (Connection connection = pool.dataSource().getConnection()) {
                 connection.setAutoCommit(false);
                 try {
-                    verifyIdentity(connection, pool);
+                    GroupDatabaseIdentity.verify(connection, pool.databaseName(), pool.groupId());
                     T result = work.execute(connection);
                     connection.commit();
                     return result;
@@ -81,6 +75,25 @@ public final class GroupDatabaseRouter {
                     throw ex;
                 }
             }
+        });
+    }
+
+    // Package-internal seam for the Spring-scoped datasource. Both the original
+    // JDBC operation and the Spring transaction scope share the same nesting guard.
+    @FunctionalInterface
+    interface PoolWork<T> {
+        T execute(GroupPool pool) throws SQLException;
+    }
+
+    <T> T withAuthorizedPool(Identity identity, UUID groupId, PoolWork<T> work) throws SQLException {
+        if (identity == null || groupId == null) throw new AccessDenied();
+        Objects.requireNonNull(work);
+        if (Boolean.TRUE.equals(executing.get())) {
+            throw new IllegalStateException("Nested group operations are not supported.");
+        }
+        executing.set(true);
+        try {
+            return work.execute(authorizedPool(identity, groupId));
         } finally {
             executing.remove();
         }
@@ -118,18 +131,4 @@ public final class GroupDatabaseRouter {
         }
     }
 
-    // Check each borrowed connection before executing any tenant work, not just
-    // the JDBC URL or the pool's configured name. Copies can have matching names
-    // on different servers; the immutable provisioned group UUID must match too.
-    private static void verifyIdentity(Connection connection, GroupPool pool) throws SQLException {
-        try (var statement = connection.createStatement();
-             var rows = statement.executeQuery("""
-                     SELECT current_database(), group_id FROM public.gem_group_identity
-                     """)) {
-            if (!rows.next() || !pool.databaseName().equals(rows.getString(1))
-                    || !pool.groupId().equals(rows.getObject(2, UUID.class)) || rows.next()) {
-                throw new AccessDenied();
-            }
-        }
-    }
 }

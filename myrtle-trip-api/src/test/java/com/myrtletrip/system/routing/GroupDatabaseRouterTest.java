@@ -2,6 +2,9 @@ package com.myrtletrip.system.routing;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.concurrent.CompletableFuture;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -165,5 +168,134 @@ class GroupDatabaseRouterTest {
         verify(registry, times(1)).getConnection();
         verify(tenantConnection).rollback();
         verify(tenantConnection).close();
+    }
+
+    @Test
+    void scopedDatasourceRequiresAuthorizedScopeAndRejectsCallerCredentials() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        assertEquals("28000", assertThrows(SQLException.class, scoped::getConnection).getSQLState());
+        assertThrows(SQLException.class, () -> scoped.getConnection("user", "password"));
+        verifyNoInteractions(registry, tenant);
+    }
+
+    @Test
+    void scopedDatasourceVerifiesEachConnectionButLeavesTransactionToSpring() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        scoped.inGroup(USER, GROUP, () -> {
+            try (Connection c = scoped.getConnection()) {
+                assertSame(tenantConnection, c);
+                verify(marker).getObject(2, UUID.class);
+            }
+            when(marker.next()).thenReturn(true, false);
+            try (Connection c = scoped.getConnection()) {
+                assertSame(tenantConnection, c);
+            }
+            return null;
+        });
+        verify(tenant, times(2)).getConnection();
+        verify(marker, times(2)).getObject(2, UUID.class);
+        verify(tenantConnection, never()).setAutoCommit(anyBoolean());
+        verify(tenantConnection, never()).commit();
+        verify(tenantConnection, never()).rollback();
+        verify(tenantConnection, times(2)).close();
+        assertThrows(SQLException.class, scoped::getConnection);
+    }
+
+    @Test
+    void scopedDatasourceDeniesUnauthorizedBeforeCallback() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        when(route.next()).thenReturn(false);
+        assertThrows(GroupDatabaseRouter.AccessDenied.class, () -> scoped.inGroup(USER, GROUP, () -> fail()));
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    void scopedDatasourceClosesConnectionIfIdentityMismatch() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        when(marker.getObject(2, UUID.class)).thenReturn(UUID.randomUUID());
+        assertThrows(GroupDatabaseRouter.AccessDenied.class,
+                () -> scoped.inGroup(USER, GROUP, scoped::getConnection));
+        verify(tenantConnection).close();
+        assertThrows(SQLException.class, scoped::getConnection);
+    }
+
+    @Test
+    void scopedDatasourceClosesConnectionIfMarkerQueryFails() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        when(markerStatement.executeQuery(anyString())).thenThrow(new SQLException("missing marker"));
+        assertThrows(SQLException.class, () -> scoped.inGroup(USER, GROUP, scoped::getConnection));
+        verify(tenantConnection).close();
+        assertThrows(SQLException.class, scoped::getConnection);
+    }
+
+    @Test
+    void scopedDatasourceRejectsAmbientSpringTransaction() {
+        var scoped = new ScopedGroupDataSource(router);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> scoped.inGroup(USER, GROUP, () -> fail()));
+            verifyNoInteractions(registry, tenant);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void scopedDatasourceRejectsAlreadyBoundPersistenceResource() {
+        var scoped = new ScopedGroupDataSource(router);
+        var key = new Object();
+        TransactionSynchronizationManager.bindResource(key, new Object());
+        try {
+            assertThrows(IllegalStateException.class, () -> scoped.inGroup(USER, GROUP, () -> fail()));
+            verifyNoInteractions(registry, tenant);
+        } finally {
+            TransactionSynchronizationManager.unbindResource(key);
+        }
+    }
+
+    @Test
+    void scopedDatasourceRejectsNestedGroupScopeAndDirectRouterOperation() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        scoped.inGroup(USER, GROUP, () -> {
+            assertThrows(IllegalStateException.class, () -> scoped.inGroup(USER, GROUP, () -> fail()));
+            assertThrows(IllegalStateException.class, () -> router.inGroup(USER, GROUP, c -> fail()));
+            return null;
+        });
+        verify(registry, times(1)).getConnection();
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    void directRouterRejectsNestedSpringScope() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        router.inGroup(USER, GROUP, c -> {
+            assertThrows(IllegalStateException.class, () -> scoped.inGroup(USER, GROUP, () -> fail()));
+            return null;
+        });
+        verify(registry, times(1)).getConnection();
+        verify(tenant, times(1)).getConnection();
+    }
+
+    @Test
+    void scopedDatasourceClearsFailedScopeAndAllowsLaterAuthorization() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        assertThrows(IllegalStateException.class, () -> scoped.inGroup(USER, GROUP, () -> {
+            throw new IllegalStateException("work failed");
+        }));
+        assertThrows(SQLException.class, scoped::getConnection);
+        when(route.next()).thenReturn(true, false);
+        assertEquals("ok", scoped.inGroup(USER, GROUP, () -> "ok"));
+        verify(registry, times(2)).getConnection();
+    }
+
+    @Test
+    void scopedDatasourceDoesNotInheritGroupOnAsyncThread() throws SQLException {
+        var scoped = new ScopedGroupDataSource(router);
+        scoped.inGroup(USER, GROUP, () -> {
+            CompletableFuture.runAsync(() ->
+                    assertThrows(SQLException.class, scoped::getConnection)).join();
+            return null;
+        });
+        verifyNoInteractions(tenant);
     }
 }

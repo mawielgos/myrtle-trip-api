@@ -78,12 +78,15 @@ public final class RoutingIsolationCheck {
             }
         }
         System.out.println("Verified database-specific credentials: all six cross-database connections denied.");
-        migrate(system, true);
-        migrate(a, false);
-        migrate(b, false);
+        migrate(system, true, null, null);
+        migrate(a, false, GROUP_A, "Alpha");
+        migrate(b, false, GROUP_B, "Bravo");
         seedRegistry(system);
         seedTenant(a, GROUP_A, "Alpha");
         seedTenant(b, GROUP_B, "Bravo");
+        verifyProvisioning(a, GROUP_A, GROUP_B);
+        verifyProvisioning(b, GROUP_B, GROUP_A);
+        System.out.println("Verified V011 marker provisioning is idempotent and rejects replacement UUIDs.");
 
         try (var systemPool = pool(system); var aPool = pool(a); var bPool = pool(b)) {
             var pools = Map.of(
@@ -187,6 +190,7 @@ public final class RoutingIsolationCheck {
             }
             require("Alpha Golfer|Alpha Event".equals(router.inGroup(COMM_A, GROUP_A, RoutingIsolationCheck::readFixture)), "Final Alpha verification failed.");
             require("Bravo Golfer|Bravo Event".equals(router.inGroup(COMM_B, GROUP_B, RoutingIsolationCheck::readFixture)), "Final Bravo verification failed.");
+            RoutingJpaCheck.verify(router, ADMIN, COMM_A, COMM_B, GROUP_A, GROUP_B);
             require(systemPool.getHikariPoolMXBean().getActiveConnections() == 0 &&
                     aPool.getHikariPoolMXBean().getActiveConnections() == 0 &&
                     bPool.getHikariPoolMXBean().getActiveConnections() == 0, "A pooled connection was not returned.");
@@ -196,7 +200,8 @@ public final class RoutingIsolationCheck {
         System.out.println("MULTIGROUP-2A VERIFIED: overlapping player/event IDs, isolated reads and writes, transaction rollback,");
         System.out.println("explicit selection, issuer/subject, Commissioner restrictions, System Admin access,");
         System.out.println("suspended/disabled/revoked access, missing/mismatched mappings and database identity.");
-        System.out.println("Synthetic registry V001 and both group schemas V010 retained. Identity marker is test-only.");
+        System.out.println("MULTIGROUP-2B VERIFIED: V011 identity and scoped Spring JPA/JDBC transactions.");
+        System.out.println("Synthetic registry V001 and both group schemas V011 retained.");
         System.out.println("No ordinary application, DEV, PROD, existing E2E database or DEV registry was accessed.");
     }
 
@@ -228,17 +233,21 @@ public final class RoutingIsolationCheck {
         }
     }
 
-    private static void migrate(Target target, boolean system) {
+    private static void migrate(Target target, boolean system, UUID groupId, String label) throws SQLException {
         Flyway flyway = Flyway.configure().dataSource(target.url(), target.username(), target.password())
                 .locations(system ? "classpath:db/system-migration" : "classpath:db/migration")
                 .table(system ? "flyway_system_schema_history" : "flyway_schema_history")
                 .defaultSchema("public").schemas("public")
                 .baselineOnMigrate(false).validateOnMigrate(true).cleanDisabled(true).outOfOrder(false)
-                .target(system ? "001" : "010").load();
+                .target(system ? "001" : "011").load();
+        if (!system && flyway.info().current() != null &&
+                MigrationVersion.fromVersion("010").equals(flyway.info().current().getVersion())) {
+            prepareLegacyMarker(target, groupId, label);
+        }
         flyway.migrate();
         flyway.validate();
         require(flyway.info().current() != null &&
-                MigrationVersion.fromVersion(system ? "001" : "010").equals(flyway.info().current().getVersion()),
+                MigrationVersion.fromVersion(system ? "001" : "011").equals(flyway.info().current().getVersion()),
                 "Unexpected routing test Flyway version.");
         System.out.println(target.database() + ": Flyway " + flyway.info().current().getVersion());
     }
@@ -287,21 +296,40 @@ public final class RoutingIsolationCheck {
         }
     }
 
+    // Only the known 2A test fixture used a pre-Flyway marker. Verify it and
+    // the exact synthetic business rows before replacing ONLY that test table
+    // with the normal V011 migration. No legacy table is dropped in real databases.
+    private static void prepareLegacyMarker(Target target, UUID groupId, String label) throws SQLException {
+        require((A.equals(target.database()) && GROUP_A.equals(groupId) && "Alpha".equals(label))
+                        || (B.equals(target.database()) && GROUP_B.equals(groupId) && "Bravo".equals(label)),
+                "Refusing unexpected legacy marker target.");
+        try (var c = connect(target)) {
+            c.setAutoCommit(false);
+            try {
+                if (count(c, "SELECT count(*) FROM pg_class WHERE oid=to_regclass('public.gem_group_identity') AND relkind='r'") == 1) {
+                    GroupDatabaseIdentity.verify(c, target.database(), groupId);
+                    requireFixture(c, label);
+                    execute(c, "DROP TABLE public.gem_group_identity");
+                    System.out.println(target.database() + ": replaced verified 2A fixture-only marker via V011.");
+                }
+                c.commit();
+            } catch (SQLException | RuntimeException ex) { c.rollback(); throw ex; }
+        }
+    }
+
+    private static void requireFixture(Connection c, String label) throws SQLException {
+        require(count(c, "SELECT count(*) FROM public.player") == 1
+                        && count(c, "SELECT count(*) FROM public.trip") == 1
+                        && (label + " Golfer|" + label + " Event").equals(readFixture(c)),
+                "Test group differs from expected fixture. No overwrite.");
+    }
+
     private static void seedTenant(Target target, UUID groupId, String label) throws SQLException {
         try (var c = connect(target)) {
             c.setAutoCommit(false);
             try {
-                // Deliberately outside the ordinary Flyway path until MULTIGROUP-2B.
-                execute(c, """
-                        CREATE TABLE IF NOT EXISTS public.gem_group_identity(
-                            singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-                            group_id uuid NOT NULL
-                        )
-                        """);
-                if (count(c, "SELECT count(*) FROM public.gem_group_identity") == 0) {
-                    require(count(c, "SELECT count(*) FROM public.player") == 0 &&
-                            count(c, "SELECT count(*) FROM public.trip") == 0, "Nonempty test group without marker.");
-                    execute(c, "INSERT INTO public.gem_group_identity(group_id) VALUES (?)", groupId);
+                if (count(c, "SELECT count(*) FROM public.player") == 0 &&
+                        count(c, "SELECT count(*) FROM public.trip") == 0) {
                     execute(c, """
                             INSERT INTO public.player(id,first_name,last_name,display_name)
                             VALUES (1,?,'Golfer',?)
@@ -311,14 +339,25 @@ public final class RoutingIsolationCheck {
                             VALUES (1,?,2026,?)
                             """, label + " Event", label.toUpperCase(java.util.Locale.ROOT));
                 }
-                require(count(c, "SELECT count(*) FROM public.gem_group_identity") == 1
-                        && count(c, "SELECT count(*) FROM public.gem_group_identity WHERE group_id=?", groupId) == 1
-                        && count(c, "SELECT count(*) FROM public.player") == 1
-                        && count(c, "SELECT count(*) FROM public.trip") == 1
-                        && (label + " Golfer|" + label + " Event").equals(readFixture(c)),
-                        "Test group differs from expected fixture. No overwrite.");
+                requireFixture(c, label);
+                GroupDatabaseIdentity.provision(c, target.database(), groupId);
                 c.commit();
             } catch (SQLException | RuntimeException ex) { c.rollback(); throw ex; }
+        }
+    }
+
+    private static void verifyProvisioning(Target target, UUID expected, UUID wrong) throws SQLException {
+        try (var c = connect(target)) {
+            c.setAutoCommit(false);
+            try {
+                GroupDatabaseIdentity.provision(c, target.database(), expected);
+                deny(() -> GroupDatabaseIdentity.provision(c, target.database(), wrong));
+                GroupDatabaseIdentity.verify(c, target.database(), expected);
+                require(count(c, "SELECT count(*) FROM public.gem_group_identity") == 1,
+                        "Expected one group marker.");
+            } finally {
+                c.rollback();
+            }
         }
     }
 
