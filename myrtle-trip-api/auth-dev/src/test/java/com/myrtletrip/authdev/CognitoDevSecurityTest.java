@@ -9,6 +9,11 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import java.sql.SQLException;
+import java.util.Optional;
+import java.util.UUID;
+import static org.mockito.Mockito.*;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -39,6 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 class CognitoDevSecurityTest {
     @Autowired WebApplicationContext context;
+    @MockitoBean RegistryAuthorization.Lookup registryLookup;
     private MockMvc mvc;
 
     @BeforeEach
@@ -47,7 +53,7 @@ class CognitoDevSecurityTest {
     }
 
     @Test
-    void authenticationOnlyContextHasNoDatabaseOrGemServices() {
+    void harnessHasNoDefaultDatasourceOrGemServices() {
         assertFalse(context.containsBean("dataSource"));
         assertFalse(context.containsBean("entityManagerFactory"));
         assertFalse(context.containsBean("flyway"));
@@ -81,6 +87,7 @@ class CognitoDevSecurityTest {
         assertTrue(query.contains("nonce="));
         assertTrue(query.contains("code_challenge="));
         assertTrue(query.contains("code_challenge_method=S256"));
+        assertTrue(query.contains("prompt=login"));
         assertFalse(query.contains(CognitoDevSettingsTest.SECRET));
         assertFalse(query.contains("client_secret"));
     }
@@ -113,6 +120,7 @@ class CognitoDevSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.authenticated").value(true))
                 .andExpect(jsonPath("$.gemGroupAccess").value(false))
+                .andExpect(jsonPath("$.mfaEvidence").value("MISSING"))
                 .andExpect(jsonPath("$.issuer").value(CognitoDevSettingsTest.settings().issuer()))
                 .andExpect(jsonPath("$.subject").value("fixture-subject"))
                 .andExpect(jsonPath("$.verifiedEmail").value("fixture@example.invalid"))
@@ -149,6 +157,87 @@ class CognitoDevSecurityTest {
                 .andExpect(redirectedUrl(CognitoDevSettingsTest.settings().logoutUrl()));
         assertTrue(session.isInvalid());
         mvc.perform(get("/api/auth/session")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void anonymousPermissionsDeniedBeforeLookup() throws Exception {
+        mvc.perform(get("/api/auth/permissions")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(registryLookup);
+    }
+
+    @Test
+    void signedMfaProofReportedWithoutRegistryLookup() throws Exception {
+        mvc.perform(get("/api/auth/session").with(oidcLogin().oidcUser(mfaUser())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mfaEvidence").value("VERIFIED"))
+                .andExpect(jsonPath("$.gemGroupAccess").value(false));
+        verifyNoInteractions(registryLookup);
+    }
+
+    @Test
+    void registeredSystemAdminWithVerifiedMfaMaySeeOwnPermissionsOnly() throws Exception {
+        when(registryLookup.find(CognitoDevSettingsTest.settings().issuer(), "fixture-subject"))
+                .thenReturn(Optional.of(new RegistryAuthorization.Account(true, List.of())));
+        mvc.perform(get("/api/auth/permissions").with(oidcLogin().oidcUser(mfaUser())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authorized").value(true))
+                .andExpect(jsonPath("$.systemAdministrator").value(true))
+                .andExpect(jsonPath("$.gemGroupAccess").value(false))
+                .andExpect(jsonPath("$.authorizedGroups").isEmpty());
+        mvc.perform(get("/api/trips").with(oidcLogin().oidcUser(mfaUser())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void passwordOnlyAdminDeniedEvenIfAssignedCommissioner() throws Exception {
+        var option = new RegistryAuthorization.GroupOption(UUID.randomUUID(), "a", "A", true);
+        when(registryLookup.find(CognitoDevSettingsTest.settings().issuer(), "fixture-subject"))
+                .thenReturn(Optional.of(new RegistryAuthorization.Account(true, List.of(option))));
+        mvc.perform(get("/api/auth/permissions").with(oidcLogin().oidcUser(fixtureUser(false))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.authorized").value(false));
+    }
+
+    @Test
+    void unknownUserCannotUseQueryParametersToEscalate() throws Exception {
+        when(registryLookup.find(CognitoDevSettingsTest.settings().issuer(), "fixture-subject"))
+                .thenReturn(Optional.empty());
+        mvc.perform(get("/api/auth/permissions").param("systemAdmin", "true")
+                        .param("subject", "some-admin").with(oidcLogin().oidcUser(mfaUser())))
+                .andExpect(status().isForbidden());
+        verify(registryLookup).find(CognitoDevSettingsTest.settings().issuer(), "fixture-subject");
+    }
+
+    @Test
+    void commissionerWithoutMfaGetsOnlyAssignedGroups() throws Exception {
+        var option = new RegistryAuthorization.GroupOption(UUID.randomUUID(), "a", "A", true);
+        when(registryLookup.find(CognitoDevSettingsTest.settings().issuer(), "fixture-subject"))
+                .thenReturn(Optional.of(new RegistryAuthorization.Account(false, List.of(option))));
+        mvc.perform(get("/api/auth/permissions").with(oidcLogin().oidcUser(fixtureUser(false))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.systemAdministrator").value(false))
+                .andExpect(jsonPath("$.authorizedGroups[0].slug").value("a"))
+                .andExpect(jsonPath("$.authorizedGroups[0].commissioner").value(true));
+    }
+
+    @Test
+    void registryFailureReturnsGenericUnavailable() throws Exception {
+        when(registryLookup.find(CognitoDevSettingsTest.settings().issuer(), "fixture-subject"))
+                .thenThrow(new SQLException("private-db-error"));
+        mvc.perform(get("/api/auth/permissions").with(oidcLogin().oidcUser(mfaUser())))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(not(containsString("private-db-error"))));
+    }
+
+    @Test
+    void expiredIdentityCannotReachRegistry() throws Exception {
+        mvc.perform(get("/api/auth/permissions").with(oidcLogin().oidcUser(fixtureUser(true))))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(registryLookup);
+    }
+
+    private static DefaultOidcUser mfaUser() {
+        Instant now = Instant.now();
+        var token = new OidcIdToken("fixture-mfa-id-token", now.minusSeconds(60),
+                now.plusSeconds(600), CognitoMfaTest.verifiedClaims(now.minusSeconds(60)));
+        return new DefaultOidcUser(List.of(new SimpleGrantedAuthority("OIDC_USER")), token, "sub");
     }
 
     private static DefaultOidcUser fixtureUser(boolean expired) {

@@ -1,5 +1,7 @@
 # GEM MULTIGROUP-3A — Cognito DEV authentication
 
+**MULTIGROUP-3B update:** Follow [README-3B.md](README-3B.md) for the current authorization verification and updated test count. Instructions below are the original 3A record.
+
 Baseline: committed API `2c15555fa720261421dfc56ba7970f36d2e888a6`
 (`gem-api-20261228-131521.zip`), 409 API tests, both local group DBs V011,
 system DEV registry V001/PROVISIONING.

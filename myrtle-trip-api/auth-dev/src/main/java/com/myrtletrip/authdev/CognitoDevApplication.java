@@ -5,7 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.core.env.Environment;
 
 /**
- * Separate Maven test application with no GEM data or database dependencies.
+ * Separate Maven test application with registry-only read access; no group data.
  * Not a production application and never part of the ordinary API scan.
  */
 @SpringBootApplication

@@ -16,10 +16,9 @@
     <properties>
         <java.version>21</java.version>
     </properties>
-    <!-- Standalone auth-only development harness, deliberately excluded from the
-         ordinary GEM API build. No JPA, Flyway, mail, JDBC driver or GEM service
-         dependencies. Reusable security code will be integrated after group
-         authorization is implemented, not exposed as a second production app. -->
+    <!-- Isolated local authentication/authorization harness, not part of
+         the normal GEM API. Registry JDBC reads only. No JPA, Flyway,
+         group database access, mail or GEM business services. -->
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -28,6 +27,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

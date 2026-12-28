@@ -3,7 +3,8 @@ param(
     [string]$Region,
     [string]$UserPoolId,
     [string]$ClientId,
-    [string]$DomainPrefix
+    [string]$DomainPrefix,
+    [switch]$Registry
 )
 $ErrorActionPreference='Stop'
 $Root=Split-Path -Parent $PSScriptRoot
@@ -24,7 +25,7 @@ if ($Region -cnotmatch '^(us|eu|ap|ca|sa|me|af|il|mx)-[a-z]+-[1-9][0-9]*$' -or
     throw 'Invalid DEV stack output. Use only the four exact outputs from the gem-auth-dev stack.'
 }
 $oldEnv=@{}
-foreach ($name in @('GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX')) {
+foreach ($name in @('GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_AUTH_REGISTRY_PASSWORD')) {
     $oldEnv[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $pushed=$false
@@ -35,6 +36,16 @@ try {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr); $secret.Dispose() }
     if (-not $env:GEM_COGNITO_CLIENT_SECRET) { throw 'A DEV app client secret is required.' }
 
+    # Clear any inherited credential unless registry mode was explicitly requested.
+    $env:GEM_AUTH_REGISTRY_PASSWORD=$null
+    if ($Registry) {
+        $dbSecret=Read-Host 'Local myrtle_app PostgreSQL password (gem_system_dev read-only verification)' -AsSecureString
+        $dbPtr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($dbSecret)
+        try { $env:GEM_AUTH_REGISTRY_PASSWORD=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($dbPtr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($dbPtr); $dbSecret.Dispose() }
+        if (-not $env:GEM_AUTH_REGISTRY_PASSWORD) { throw 'Registry mode requires a database password.' }
+    }
+
     $env:GEM_COGNITO_REGION=$Region
     $env:GEM_COGNITO_USER_POOL_ID=$UserPoolId
     $env:GEM_COGNITO_CLIENT_ID=$ClientId
@@ -42,7 +53,9 @@ try {
     Push-Location $Root
     $pushed=$true
     Write-Host 'Starting isolated auth verification: http://localhost:8082/'
-    Write-Host 'Normal GEM API and all databases remain independent. Ctrl+C stops verification.'
+    if ($Registry) { Write-Host 'Registry mode: read-only gem_system_dev at localhost:5432. No group data.' }
+    else { Write-Host 'Identity probe only: no database connections.' }
+    Write-Host 'Normal GEM API remains independent. Ctrl+C stops verification.'
     & $Mvnw '-f' $Pom 'spring-boot:run'
     if ($LASTEXITCODE -ne 0) { throw 'DEV auth verification did not complete.' }
 } finally {

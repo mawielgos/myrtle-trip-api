@@ -14,6 +14,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
@@ -66,11 +67,16 @@ class CognitoDevSecurity {
 
     @Bean
     SecurityFilterChain security(HttpSecurity http, CognitoDevSettings settings,
-                                 HttpSessionOAuth2AuthorizedClientRepository authorizedClients) throws Exception {
+                                 HttpSessionOAuth2AuthorizedClientRepository authorizedClients,
+                                 ClientRegistrationRepository registrations) throws Exception {
+        // Require a fresh interactive sign-in, not a silent provider-cookie login.
+        var resolver = new DefaultOAuth2AuthorizationRequestResolver(registrations, "/oauth2/authorization");
+        resolver.setAuthorizationRequestCustomizer(builder ->
+                builder.additionalParameters(parameters -> parameters.put("prompt", "login")));
         http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/", "/signed-out", "/auth-error",
                                 "/oauth2/authorization/cognito", "/login/oauth2/code/cognito").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/auth/session").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions").authenticated()
                         .anyRequest().denyAll())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .oauth2Login(login -> login
@@ -78,6 +84,7 @@ class CognitoDevSecurity {
                         .defaultSuccessUrl("/api/auth/session", true)
                         .failureUrl("/auth-error")
                         .authorizedClientRepository(authorizedClients)
+                        .authorizationEndpoint(endpoint -> endpoint.authorizationRequestResolver(resolver))
                         .userInfoEndpoint(user -> user.oidcUserService(verifyCognitoIdentity(settings))))
                 // CSRF remains enabled. Spring provides a POST confirmation on GET /logout.
                 .logout(logout -> logout.logoutUrl("/logout")

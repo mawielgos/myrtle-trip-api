@@ -17,9 +17,11 @@ import java.util.Map;
 @RestController
 class CognitoDevController {
     private final CognitoDevSettings settings;
+    private final RegistryAuthorization authorization;
 
-    CognitoDevController(CognitoDevSettings settings) {
+    CognitoDevController(CognitoDevSettings settings, RegistryAuthorization authorization) {
         this.settings = settings;
+        this.authorization = authorization;
     }
 
     @GetMapping(value = "/", produces = MediaType.TEXT_HTML_VALUE)
@@ -31,6 +33,7 @@ class CognitoDevController {
                 <p>Local Cognito sign-in verification only. No event or player data is available.</p>
                 <p><a href="/oauth2/authorization/cognito">Sign in with Cognito</a></p>
                 <p><a href="/api/auth/session">Check session</a></p>
+                <p><a href="/api/auth/permissions">Check registry permissions</a></p>
                 <form method="post" action="/logout">
                   <input type="hidden" name="%s" value="%s">
                   <button type="submit">Sign out</button>
@@ -43,12 +46,38 @@ class CognitoDevController {
     ResponseEntity<?> session(@AuthenticationPrincipal OidcUser principal) {
         try {
             if (principal == null) return unauthorized();
-            var identity = CognitoIdentity.from(principal.getIdToken(), settings, Instant.now());
+            Instant now = Instant.now();
+            var identity = CognitoIdentity.from(principal.getIdToken(), settings, now);
+            var evidence = CognitoMfa.from(principal.getIdToken(), now);
             return ResponseEntity.ok(new SessionView(true, false,
                     identity.issuer(), identity.subject(), identity.verifiedEmail(),
-                    "Identity verified. GEM group permissions are not enabled in this harness."));
+                    evidence, "Identity verified. No group data is available in this harness."));
         } catch (RuntimeException ex) {
             return unauthorized();
+        }
+    }
+
+    @GetMapping("/api/auth/permissions")
+    ResponseEntity<?> permissions(@AuthenticationPrincipal OidcUser principal) {
+        if (principal == null) return unauthorized();
+        final CognitoIdentity identity;
+        Instant now = Instant.now();
+        try {
+            identity = CognitoIdentity.from(principal.getIdToken(), settings, now);
+        } catch (RuntimeException invalid) {
+            return unauthorized();
+        }
+        try {
+            var evidence = CognitoMfa.from(principal.getIdToken(), now);
+            var rights = authorization.resolve(identity, evidence);
+            return ResponseEntity.ok(new PermissionView(true, false, rights.systemAdministrator(),
+                    evidence, rights.authorizedGroups()));
+        } catch (RegistryAuthorization.Denied denied) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "authorized", false, "message", "GEM access denied."));
+        } catch (RegistryAuthorization.Unavailable unavailable) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                    "authorized", false, "message", "GEM authorization unavailable."));
         }
     }
 
@@ -71,5 +100,8 @@ class CognitoDevController {
     }
 
     record SessionView(boolean authenticated, boolean gemGroupAccess, String issuer,
-                       String subject, String verifiedEmail, String message) {}
+                       String subject, String verifiedEmail, CognitoMfa.Evidence mfaEvidence, String message) {}
+    record PermissionView(boolean authorized, boolean gemGroupAccess, boolean systemAdministrator,
+                          CognitoMfa.Evidence mfaEvidence,
+                          java.util.List<RegistryAuthorization.GroupOption> authorizedGroups) {}
 }
