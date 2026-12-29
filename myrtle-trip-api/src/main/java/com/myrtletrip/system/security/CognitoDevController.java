@@ -34,7 +34,7 @@ class CognitoDevController {
                 <!doctype html><html lang="en"><head><meta charset="utf-8">
                 <title>GEM DEV authentication</title></head><body>
                 <h1>GEM DEV authentication test</h1>
-                <p>Secure GEM DEV preview. Only the explicitly authorized read-only event list is enabled.</p>
+                <p>Secure GEM DEV preview. Authenticated group administration. Communications and participant links are not enabled.</p>
                 <p><a href="/secure/">Open Secure DEV UI</a></p>
                 <p><a href="/oauth2/authorization/cognito">Sign in with Cognito</a></p>
                 <p><a href="/api/auth/session">Check session</a></p>
@@ -86,13 +86,13 @@ class CognitoDevController {
         }
     }
 
-    // Token is for the same-origin HTML POST logout form only.
+    // Token is for same-origin administrative mutations and HTML POST logout.
     // No OAuth provider token, registry query or group connection is exposed.
     @GetMapping("/api/auth/csrf")
     ResponseEntity<?> csrf(@RequestAttribute("_csrf") CsrfToken csrf) {
         if (CognitoDevSecurity.currentIdentity(settings) == null) return unauthorized();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new CsrfView(csrf.getParameterName(), csrf.getToken()));
+                .body(new CsrfView(csrf.getParameterName(), csrf.getHeaderName(), csrf.getToken()));
     }
 
     @GetMapping("/signed-out")
@@ -101,7 +101,7 @@ class CognitoDevController {
                 .location(URI.create("/secure/")).cacheControl(CacheControl.noStore()).build();
     }
 
-    record CsrfView(String parameterName, String token) {}
+    record CsrfView(String parameterName, String headerName, String token) {}
 
     @GetMapping("/auth-error")
     ResponseEntity<?> authError() {

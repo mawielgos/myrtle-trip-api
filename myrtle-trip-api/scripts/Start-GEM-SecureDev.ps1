@@ -42,12 +42,12 @@ try {
     if (-not $env:GEM_COGNITO_CLIENT_SECRET) { throw 'A DEV app client secret is required.' }
 
     foreach ($reader in @('GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD')) {
-        $label=if ($reader -eq 'GEM_ROUTED_REGISTRY_PASSWORD') { 'gem_dev_registry_reader password' } else { 'gem_dev_myrtle_reader password' }
+        $label=if ($reader -eq 'GEM_ROUTED_REGISTRY_PASSWORD') { 'gem_dev_registry_reader password' } else { 'gem_dev_myrtle_writer password' }
         $dbSecret=Read-Host $label -AsSecureString
         $dbPtr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($dbSecret)
         try { [Environment]::SetEnvironmentVariable($reader,[Runtime.InteropServices.Marshal]::PtrToStringBSTR($dbPtr),'Process') }
         finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($dbPtr); $dbSecret.Dispose() }
-        if (-not [Environment]::GetEnvironmentVariable($reader,'Process')) { throw 'Both DEV reader passwords are required.' }
+        if (-not [Environment]::GetEnvironmentVariable($reader,'Process')) { throw 'Both DEV runtime passwords are required.' }
     }
     $env:SPRING_PROFILES_ACTIVE='gem-secure-dev'
     $env:GEM_MAIL_MODE='capture'
@@ -57,8 +57,8 @@ try {
     $env:GEM_COGNITO_DOMAIN_PREFIX=$DomainPrefix
     Push-Location $Root
     $pushed=$true
-    Write-Host 'Starting main GEM API in secure read-only DEV mode: http://localhost:8082/secure/'
-    Write-Host 'Only the local system registry and DEV group reader pools are used; no PROD, writes, or migrations.'
+    Write-Host 'Starting main GEM API in secure authenticated DEV mode: http://localhost:8082/secure/'
+    Write-Host 'Only the local read-only system registry and DEV group writer are used; no PROD or migrations.'
     Write-Host 'Ensure the standalone auth-dev harness is stopped. Ctrl+C stops the preview.'
     & $Mvnw '-f' $Pom 'spring-boot:run'
     if ($LASTEXITCODE -ne 0) { throw 'Secure DEV preview did not complete.' }

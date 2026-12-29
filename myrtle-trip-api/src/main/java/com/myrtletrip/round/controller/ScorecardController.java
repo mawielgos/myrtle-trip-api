@@ -67,7 +67,7 @@ public class ScorecardController {
             @PathVariable Long scorecardId,
             @RequestBody ScorecardParticipationRequest request) {
 
-        Scorecard scorecard = scorecardRepository.findById(scorecardId)
+        Scorecard scorecard = scorecardRepository.findByIdWithRoundAndTrip(scorecardId)
                 .orElseThrow(() -> new IllegalArgumentException("Scorecard not found: " + scorecardId));
 
         if (Boolean.TRUE.equals(scorecard.getRound().getFinalized())) {

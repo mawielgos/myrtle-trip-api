@@ -45,7 +45,7 @@ public class RoundTeamController {
     @PutMapping("/{roundId}/tee-corrections")
     public ResponseEntity<Void> saveTeeCorrections(@PathVariable Long roundId,
                                                    @RequestBody List<RoundTeeCorrectionRequest> request) {
-        Round round = roundRepository.findById(roundId)
+        Round round = roundRepository.findByIdWithTrip(roundId)
                 .orElseThrow(() -> new IllegalArgumentException("Round not found: " + roundId));
 
         if (!Boolean.TRUE.equals(round.getFinalized())) {

@@ -14,6 +14,11 @@ import java.util.Optional;
 
 public interface RoundRepository extends JpaRepository<Round, Long> {
 
+    // Controller correction guard needs the round and trip after repository return;
+    // secure DEV deliberately has no open-session-in-view.
+    @Query("select r from Round r join fetch r.trip where r.id = :roundId")
+    Optional<Round> findByIdWithTrip(@Param("roundId") Long roundId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Round r where r.id = :roundId")
     Optional<Round> findByIdForUpdate(@Param("roundId") Long roundId);

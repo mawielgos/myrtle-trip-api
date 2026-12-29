@@ -9,6 +9,7 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import com.myrtletrip.system.routing.GroupDatabaseRouter;
 import com.myrtletrip.system.routing.GroupRequestScope;
 import com.myrtletrip.system.routing.GroupRequestScopeFilter;
@@ -83,10 +84,20 @@ class CognitoDevSecurity {
                                  Environment environment) throws Exception {
         RuntimeModeGuard.requireSafe(environment);
         // This exact matcher is shared by the authorization rules and scope filter.
-        RequestMatcher groupRead = CognitoDevSecurity::isGroupRead;
+        RequestMatcher groupRoute = GroupAdministrativeRoutes::matches;
         var groupFilter = new GroupRequestScopeFilter(scope, () -> currentIdentity(settings));
         Filter routed = (request, response, chain) -> {
-            if (request instanceof HttpServletRequest httpRequest && groupRead.matches(httpRequest)) {
+            if (request instanceof HttpServletRequest httpRequest && groupRoute.matches(httpRequest)) {
+                // Existing offline controllers may advertise CORS. Secure DEV
+                // authorizes only same-origin browser requests; no cross-origin
+                // credentialed access or fallback to an unscoped controller.
+                String origin = httpRequest.getHeader("Origin");
+                if (origin != null && !"http://localhost:8082".equals(origin)) {
+                    var denied = (HttpServletResponse) response;
+                    denied.setHeader("Cache-Control", "no-store");
+                    denied.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return;
+                }
                 groupFilter.doFilter(request, response, chain);
             } else {
                 chain.doFilter(request, response);
@@ -102,7 +113,7 @@ class CognitoDevSecurity {
                                 "/secure", "/secure/", "/secure/assets/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions",
                                 "/api/auth/csrf").authenticated()
-                        .requestMatchers(groupRead).authenticated()
+                        .requestMatchers(groupRoute).authenticated()
                         .anyRequest().denyAll())
                 .requestCache(cache -> cache.disable())
                 .addFilterAfter(routed, AuthorizationFilter.class)
@@ -122,12 +133,6 @@ class CognitoDevSecurity {
                         .logoutSuccessHandler((request, response, authentication) ->
                                 response.sendRedirect(settings.logoutUrl())));
         return http.build();
-    }
-
-    static boolean isGroupRead(HttpServletRequest request) {
-        return "GET".equals(request.getMethod())
-                && request.getContextPath().isEmpty()
-                && "/api/trips".equals(request.getRequestURI());
     }
 
     static GroupDatabaseRouter.Identity currentIdentity(CognitoDevSettings settings) {

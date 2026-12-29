@@ -75,6 +75,9 @@ class SecureDevRequestBoundaryTest {
     @RestController
     static class Trips {
         @GetMapping("/api/trips") Map<String, String> trips() { return Map.of("result","fixture"); }
+        @GetMapping("/api/players") Map<String, String> players() { return Map.of("result","players"); }
+        @org.springframework.web.bind.annotation.PostMapping("/api/trips")
+        Map<String, String> create() { return Map.of("result","created"); }
     }
 
     @Autowired WebApplicationContext context;
@@ -141,14 +144,47 @@ class SecureDevRequestBoundaryTest {
                 .with(authentication(login(true,false,"cognito")))).andExpect(status().isForbidden());
     }
 
-    @Test void allOtherBusinessAndParticipantRoutesAndMutationsAreDenied() throws Exception {
+    @Test void communicationsParticipantRegistryUnknownAndLegacyRoutesAreDenied() throws Exception {
         var auth = authentication(login(true,false,"cognito"));
-        for (String path : List.of("/api/trips/9","/api/players","/api/courses","/api/participant","/api/system/groups")) {
+        for (String path : List.of("/api/trips/9/participant-portal","/api/trips/9/daily-update","/api/participant/event","/api/system/groups","/api/e2e/identity","/api/trips/unknown")) {
             mvc.perform(get(path).with(auth).header(HEADER,GROUP.toString())).andExpect(status().isForbidden());
         }
-        mvc.perform(post("/api/trips").with(auth).with(csrf()).header(HEADER,GROUP.toString()))
+        mvc.perform(post("/api/ghin/initialize").with(auth).with(csrf()).header(HEADER,GROUP.toString()))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(scoped);
+    }
+
+    @Test void crossOriginAdministrativeRequestNeverOpensScope() throws Exception {
+        mvc.perform(get("/api/players").header(HEADER,GROUP.toString())
+                .header("Origin","http://localhost:5173")
+                .with(authentication(login(true,false,"cognito")))).andExpect(status().isForbidden());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void masterDataReadUsesSameGroupBoundary() throws Exception {
+        mvc.perform(get("/api/players").header(HEADER,GROUP.toString())
+                .with(authentication(login(true,false,"cognito"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result").value("players"));
+        verify(scoped).inGroup(any(),eq(GROUP),any());
+    }
+
+    @Test void mutationRequiresAuthenticationGroupAndRealCsrfHeader() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        var session = new MockHttpSession();
+        var response = mvc.perform(get("/api/auth/csrf").session(session).with(auth))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        String token = JsonPath.read(response.getContentAsString(), "$.token");
+        String header = JsonPath.read(response.getContentAsString(), "$.headerName");
+        mvc.perform(post("/api/trips").session(session).with(auth).header(HEADER,GROUP.toString()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/trips").session(session).with(auth).header(header,"invalid").header(HEADER,GROUP.toString()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/trips").session(session).with(auth).header(header,token))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(scoped);
+        mvc.perform(post("/api/trips").session(session).with(auth).header(header,token).header(HEADER,GROUP.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result").value("created"));
+        verify(scoped).inGroup(any(),eq(GROUP),any());
     }
 
     @Test void sessionAndPermissionsDoNotOpenGroupScope() throws Exception {
