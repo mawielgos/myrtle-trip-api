@@ -3,7 +3,8 @@ param(
     [string]$Region = 'us-east-2',
     [string]$UserPoolId = 'us-east-2_RMg8bc3aK',
     [string]$ClientId = '31jp05fc4aloat6rp4vqtekhh7',
-    [string]$DomainPrefix = 'gem-dev-178766618462-us-east-2'
+    [string]$DomainPrefix = 'gem-dev-178766618462-us-east-2',
+    [string]$JavaHome = 'C:\Program Files\Java\jdk-21.0.10'
 )
 $ErrorActionPreference='Stop'
 $Root=Split-Path -Parent $PSScriptRoot
@@ -23,12 +24,17 @@ if ($Region -cnotmatch '^(us|eu|ap|ca|sa|me|af|il|mx)-[a-z]+-[1-9][0-9]*$' -or
     $DomainPrefix -cnotmatch "^gem-dev-[0-9]{12}-$([regex]::Escape($Region))$") {
     throw 'Invalid DEV stack output. Use only the four exact outputs from the gem-auth-dev stack.'
 }
+if (-not (Test-Path -LiteralPath (Join-Path $JavaHome 'bin\javac.exe') -PathType Leaf)) {
+    throw 'GEM requires a Java 21 JDK. Supply -JavaHome with the Java 21 installation directory.'
+}
 $oldEnv=@{}
-foreach ($name in @('GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD','SPRING_PROFILES_ACTIVE','GEM_MAIL_MODE')) {
+foreach ($name in @('GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD','SPRING_PROFILES_ACTIVE','GEM_MAIL_MODE','JAVA_HOME','Path')) {
     $oldEnv[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $pushed=$false
 try {
+    $env:JAVA_HOME=$JavaHome
+    $env:Path="$JavaHome\bin;$env:Path"
     $secret=Read-Host 'Enter DEV app CLIENT SECRET (not your AWS or Cognito account password)' -AsSecureString
     $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
     try { $env:GEM_COGNITO_CLIENT_SECRET=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
@@ -51,7 +57,7 @@ try {
     $env:GEM_COGNITO_DOMAIN_PREFIX=$DomainPrefix
     Push-Location $Root
     $pushed=$true
-    Write-Host 'Starting main GEM API in secure read-only DEV mode: http://localhost:8082/'
+    Write-Host 'Starting main GEM API in secure read-only DEV mode: http://localhost:8082/secure/'
     Write-Host 'Only the local system registry and DEV group reader pools are used; no PROD, writes, or migrations.'
     Write-Host 'Ensure the standalone auth-dev harness is stopped. Ctrl+C stops the preview.'
     & $Mvnw '-f' $Pom 'spring-boot:run'

@@ -16,6 +16,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockHttpSession;
+import com.jayway.jsonpath.JsonPath;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -36,7 +38,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Real HTTP security chain and group selection; only datasource/registry are mocked. */
 @SpringJUnitWebConfig(classes = {SecureDevRequestBoundaryTest.Fixture.class,
-        CognitoDevSecurity.class, CognitoDevController.class})
+        CognitoDevSecurity.class, CognitoDevController.class,
+        SecureDevUiController.class, SecureDevUiAssets.class})
 @ActiveProfiles("gem-secure-dev")
 @TestPropertySource(properties = {
         "server.address=127.0.0.1", "server.port=8082", "server.forward-headers-strategy=none",
@@ -155,6 +158,55 @@ class SecureDevRequestBoundaryTest {
         mvc.perform(get("/api/auth/permissions").with(auth)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.systemAdministrator").value(true))
                 .andExpect(jsonPath("$.authorizedGroups").isEmpty());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void publicSecureShellDoesNotOpenGroupScope() throws Exception {
+        mvc.perform(get("/secure")).andExpect(status().isFound())
+                .andExpect(redirectedUrl("/secure/"));
+        mvc.perform(get("/secure/")).andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/html"));
+        mvc.perform(get("/secure/assets/not-installed-test-file.js")).andExpect(status().isNotFound());
+        mvc.perform(get("/secure/private/anything")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/secure/").with(authentication(login(true,false,"cognito"))).with(csrf()))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void invalidOidcCallbackReturnsToSecureSignInWithoutGroupScope() throws Exception {
+        mvc.perform(get("/login/oauth2/code/cognito").param("code","fake").param("state","invalid"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/secure/?login=failed"));
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void csrfEndpointRequiresVerifiedSessionAndNoGroupScope() throws Exception {
+        mvc.perform(get("/api/auth/csrf")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/csrf").with(authentication(login(true,true,"cognito"))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/csrf").with(authentication(login(true,false,"cognito"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.parameterName").value("_csrf"))
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void realCsrfTokenSupportsNativePostLogoutAndCognitoReturn() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        var session = new MockHttpSession();
+        var response = mvc.perform(get("/api/auth/csrf").session(session).with(auth))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        String token = JsonPath.read(response.getContentAsString(), "$.token");
+        mvc.perform(post("/logout").session(session).with(auth))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/logout").session(session).with(auth).param("_csrf",token))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl(CognitoDevSettingsTest.settings().logoutUrl()));
+        org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid());
+        mvc.perform(get("/signed-out")).andExpect(status().isSeeOther())
+                .andExpect(redirectedUrl("/secure/"));
+        mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())).andExpect(status().isUnauthorized());
         verifyNoInteractions(scoped);
     }
 }

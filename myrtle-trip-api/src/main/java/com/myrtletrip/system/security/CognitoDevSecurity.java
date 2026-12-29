@@ -98,8 +98,10 @@ class CognitoDevSecurity {
                 builder.additionalParameters(parameters -> parameters.put("prompt", "login")));
         http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/", "/signed-out", "/auth-error",
-                                "/oauth2/authorization/cognito", "/login/oauth2/code/cognito").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions").authenticated()
+                                "/oauth2/authorization/cognito", "/login/oauth2/code/cognito",
+                                "/secure", "/secure/", "/secure/assets/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions",
+                                "/api/auth/csrf").authenticated()
                         .requestMatchers(groupRead).authenticated()
                         .anyRequest().denyAll())
                 .requestCache(cache -> cache.disable())
@@ -107,8 +109,8 @@ class CognitoDevSecurity {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .oauth2Login(login -> login
                         .loginPage("/")
-                        .defaultSuccessUrl("/api/auth/session", true)
-                        .failureUrl("/auth-error")
+                        .defaultSuccessUrl("/secure/", true)
+                        .failureUrl("/secure/?login=failed")
                         .authorizedClientRepository(authorizedClients)
                         .authorizationEndpoint(endpoint -> endpoint.authorizationRequestResolver(resolver))
                         .userInfoEndpoint(user -> user.oidcUserService(verifyCognitoIdentity(settings))))

@@ -1,6 +1,8 @@
 package com.myrtletrip.system.security;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import java.net.URI;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -33,6 +35,7 @@ class CognitoDevController {
                 <title>GEM DEV authentication</title></head><body>
                 <h1>GEM DEV authentication test</h1>
                 <p>Secure GEM DEV preview. Only the explicitly authorized read-only event list is enabled.</p>
+                <p><a href="/secure/">Open Secure DEV UI</a></p>
                 <p><a href="/oauth2/authorization/cognito">Sign in with Cognito</a></p>
                 <p><a href="/api/auth/session">Check session</a></p>
                 <p><a href="/api/auth/permissions">Check registry permissions</a></p>
@@ -83,13 +86,22 @@ class CognitoDevController {
         }
     }
 
-    @GetMapping(value = "/signed-out", produces = MediaType.TEXT_HTML_VALUE)
-    String signedOut() {
-        return """
-                <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Signed out</title></head>
-                <body><h1>Signed out of GEM DEV</h1><p><a href="/">Return to login test</a></p></body></html>
-                """;
+    // Token is for the same-origin HTML POST logout form only.
+    // No OAuth provider token, registry query or group connection is exposed.
+    @GetMapping("/api/auth/csrf")
+    ResponseEntity<?> csrf(@RequestAttribute("_csrf") CsrfToken csrf) {
+        if (CognitoDevSecurity.currentIdentity(settings) == null) return unauthorized();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new CsrfView(csrf.getParameterName(), csrf.getToken()));
     }
+
+    @GetMapping("/signed-out")
+    ResponseEntity<Void> signedOut() {
+        return ResponseEntity.status(HttpStatus.SEE_OTHER)
+                .location(URI.create("/secure/")).cacheControl(CacheControl.noStore()).build();
+    }
+
+    record CsrfView(String parameterName, String token) {}
 
     @GetMapping("/auth-error")
     ResponseEntity<?> authError() {
