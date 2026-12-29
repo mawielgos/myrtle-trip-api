@@ -71,6 +71,43 @@ class SystemAdministrationServiceTest {
         verify(connection).rollback();
         verifyNoInteractions(mapping);
     }
+    @Test void noUnusedDatabaseMeansNoNewRegistryRow() throws Exception {
+        administrator();
+        assertEquals(409,assertThrows(Failure.class,()->service.createGroup(CALLER,
+                new CreateGroup("new-group","New group"))).status);
+        verify(connection,never()).prepareStatement(startsWith("INSERT"));
+    }
+
+    @Test void newGroupAllocatesOnlyServerVerifiedUnusedSlot() throws Exception {
+        administrator();
+        var slot = new com.myrtletrip.system.routing.DevGroupSlot(1);
+        var slots = rows("SELECT group_id,connection_ref,expected_database_name");
+        when(slots.next()).thenReturn(false);
+        when(mapping.ready(slot.id(),slot.ref(),slot.database())).thenReturn(true);
+        var insert = mock(PreparedStatement.class);
+        when(connection.prepareStatement(contains("INSERT INTO public.gem_group("))).thenReturn(insert);
+        when(connection.prepareStatement(contains("INSERT INTO public.gem_system_audit"))).thenReturn(mock(PreparedStatement.class));
+        var service = new SystemAdministrationService(registry,mapping,DevMfaPolicy.required(),List.of(slot),s1 -> true);
+        assertTrue(service.createGroup(CALLER,new CreateGroup("new-group","New group")).message().contains("Activate"));
+        verify(insert).setObject(1,slot.id());
+        verify(insert).setObject(4,slot.ref());
+        verify(insert).setObject(5,slot.database());
+        verify(connection).commit();
+    }
+
+    @Test void existingMappingCannotBeAllocatedAgainEvenIfEmpty() throws Exception {
+        administrator();
+        var slot = new com.myrtletrip.system.routing.DevGroupSlot(1);
+        var used = rows("SELECT group_id,connection_ref,expected_database_name");
+        when(used.next()).thenReturn(true,false);
+        when(used.getObject(1,UUID.class)).thenReturn(slot.id());
+        var service = new SystemAdministrationService(registry,mapping,DevMfaPolicy.required(),List.of(slot),s1 -> true);
+        assertEquals(409,assertThrows(Failure.class,()->service.createGroup(CALLER,
+                new CreateGroup("new-group","New group"))).status);
+        verifyNoInteractions(mapping);
+        verify(connection,never()).prepareStatement(startsWith("INSERT"));
+    }
+
     @Test void selfDeactivationIsDeniedBeforeAnyWrite() throws Exception {
         administrator();
         var result=rows("SELECT active,system_admin,updated_at");

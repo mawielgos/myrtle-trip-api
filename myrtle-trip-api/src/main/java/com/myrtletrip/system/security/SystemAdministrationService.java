@@ -1,6 +1,8 @@
 package com.myrtletrip.system.security;
 
 import javax.sql.DataSource;
+import com.myrtletrip.system.routing.DevGroupSlot;
+import java.util.function.Predicate;
 import java.sql.*;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -18,7 +20,11 @@ final class SystemAdministrationService {
     record AccessRequest(UUID requestId, String displayName, String verifiedEmail, String status, String requestedAt) {}
     record Audit(String actor, String action, String summary, String occurredAt) {}
     record Overview(UUID currentUserId, List<Group> groups, List<User> users,
-                    List<AccessRequest> requests, List<Audit> recentActivity) {}
+                    List<AccessRequest> requests, List<Audit> recentActivity, int availableDatabases) {
+        Overview(UUID currentUserId, List<Group> groups, List<User> users, List<AccessRequest> requests, List<Audit> recentActivity) {
+            this(currentUserId, groups, users, requests, recentActivity, 0);
+        }
+    }
     record CreateGroup(String slug, String displayName) {}
     record EditGroup(String displayName, String updatedAt) {}
     record GroupStatus(String status, String updatedAt) {}
@@ -39,12 +45,21 @@ final class SystemAdministrationService {
     private final DataSource registry;
     private final DatabaseMapping mapping;
     private final DevMfaPolicy mfaPolicy;
+    private final List<DevGroupSlot> slots;
+    private final Predicate<DevGroupSlot> empty;
 
     SystemAdministrationService(DataSource registry, DatabaseMapping mapping) {
         this(registry, mapping, DevMfaPolicy.required());
     }
 
     SystemAdministrationService(DataSource registry, DatabaseMapping mapping, DevMfaPolicy mfaPolicy) {
+        this(registry,mapping,mfaPolicy,List.of(),slot -> false);
+    }
+
+    SystemAdministrationService(DataSource registry, DatabaseMapping mapping, DevMfaPolicy mfaPolicy,
+                                List<DevGroupSlot> slots, Predicate<DevGroupSlot> empty) {
+        this.slots = List.copyOf(slots);
+        this.empty = Objects.requireNonNull(empty);
         this.registry = Objects.requireNonNull(registry);
         this.mapping = Objects.requireNonNull(mapping);
         this.mfaPolicy = Objects.requireNonNull(mfaPolicy);
@@ -77,7 +92,7 @@ final class SystemAdministrationService {
                     FROM public.gem_system_audit a JOIN public.gem_admin_user u ON u.admin_user_id=a.actor_id
                     ORDER BY a.occurred_at DESC,a.audit_id DESC LIMIT 50
                     """, r -> new Audit(r.getString(1),r.getString(2),r.getString(3),stamp(r,4)));
-            return new Overview(actor,groups,users,requests,audit);
+            return new Overview(actor,groups,users,requests,audit,available(c).size());
         });
     }
 
@@ -88,11 +103,28 @@ final class SystemAdministrationService {
             String slug = input.slug() == null ? "" : input.slug().strip();
             if (slug.length()>63 || !slug.matches("[a-z0-9]+(-[a-z0-9]+)*"))
                 throw bad("Use a lowercase group slug with letters, numbers and hyphens.");
-            UUID group = UUID.randomUUID();
-            execute(c, "INSERT INTO public.gem_group(group_id,slug,display_name) VALUES (?,?,?)",group,slug,name);
-            audit(c,actor,"GROUP_CREATED",group,"Created "+name+" (Provisioning)");
-            return new Result("Group created. Database provisioning is required before activation.");
+            var available = available(c);
+            if (available.isEmpty()) throw conflict("No unused DEV database is configured. Prepare another database slot.");
+            DevGroupSlot slot = available.getFirst();
+            // The fixed slot identity and mapping are exclusively server-selected.
+            execute(c, """
+                    INSERT INTO public.gem_group(group_id,slug,display_name,connection_ref,expected_database_name)
+                    VALUES (?,?,?,?,?)
+                    """,slot.id(),slug,name,slot.ref(),slot.database());
+            audit(c,actor,"GROUP_CREATED",slot.id(),"Created "+name+" with verified DEV database (Provisioning)");
+            return new Result("Group created with its own database. Activate it when ready.");
         });
+    }
+
+    private List<DevGroupSlot> available(Connection c) throws SQLException {
+        if (slots.isEmpty()) return List.of();
+        // The existing control-plane advisory lock serializes allocation and updates.
+        // ANY matching identity/reference/database disqualifies a slot.
+        var used = query(c,"SELECT group_id,connection_ref,expected_database_name FROM public.gem_group",
+                r -> new Object[]{id(r,1),r.getString(2),r.getString(3)});
+        return slots.stream().filter(slot -> used.stream().noneMatch(row ->
+                slot.id().equals(row[0]) || slot.ref().equals(row[1]) || slot.database().equals(row[2])))
+                .filter(slot -> mapping.ready(slot.id(),slot.ref(),slot.database()) && empty.test(slot)).toList();
     }
 
     Result editGroup(Caller caller, UUID group, EditGroup input) {

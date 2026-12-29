@@ -21,7 +21,7 @@ class SecureParticipantReaderTest {
 
     @Test void invalidGroupAndTokenNeverBorrowAConnection() throws Exception {
         assertTrue(reader.read(null,TOKEN).isEmpty());
-        assertTrue(reader.read("other",TOKEN).isEmpty());
+        assertTrue(reader.read("not valid",TOKEN).isEmpty());
         assertTrue(reader.read("myrtle-beach","bad").isEmpty());
         assertTrue(reader.read("myrtle-beach",null).isEmpty());
         verifyNoInteractions(registry,group);
@@ -36,11 +36,23 @@ class SecureParticipantReaderTest {
         when(statement.executeQuery()).thenReturn(rows);
         when(rows.next()).thenReturn(active,false);
         when(rows.getObject(1,UUID.class)).thenReturn(RoutedDevPools.GROUP_ID);
+        when(rows.getString(2)).thenReturn(RoutedDevPools.CONNECTION_REF);
+        when(rows.getString(3)).thenReturn(RoutedDevPools.GROUP_DB);
     }
 
     @Test void suspendedOrUnmappedGroupNeverBorrowsGroupConnection() throws Exception {
         active(false);
         assertTrue(reader.read("myrtle-beach",TOKEN).isEmpty());
+        verifyNoInteractions(group);
+    }
+
+    @Test void otherGroupCannotBorrowMyrtlePoolEvenWithValidToken() throws Exception {
+        active(true);
+        var c=registry.getConnection();
+        var statement=c.prepareStatement("fixture");
+        var rows=statement.executeQuery();
+        when(rows.getObject(1,UUID.class)).thenReturn(new DevGroupSlot(1).id());
+        assertTrue(reader.read("other-group",TOKEN).isEmpty());
         verifyNoInteractions(group);
     }
 

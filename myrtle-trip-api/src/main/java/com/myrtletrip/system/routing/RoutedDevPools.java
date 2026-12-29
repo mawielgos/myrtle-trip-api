@@ -10,6 +10,10 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.function.Function;
 import java.util.UUID;
 
 /**
@@ -33,9 +37,22 @@ public final class RoutedDevPools implements AutoCloseable {
     private final HikariDataSource registryWriter;
     private final HikariDataSource participant;
     private final ScopedGroupDataSource scoped;
+    private final List<HikariDataSource> extraPools;
+    private final Map<String, GroupDatabaseRouter.GroupPool> groupPools;
+    private final Map<String, GroupDatabaseRouter.GroupPool> participantPools;
+    private final List<DevGroupSlot> slots;
 
     public RoutedDevPools(String registryPassword, String groupPassword, String registryWriterPassword, String participantPassword, DevMfaPolicy mfaPolicy) throws SQLException {
+        this(registryPassword, groupPassword, registryWriterPassword, participantPassword, mfaPolicy, List.of(), key -> null);
+    }
+
+    public RoutedDevPools(String registryPassword, String groupPassword, String registryWriterPassword,
+                          String participantPassword, DevMfaPolicy mfaPolicy, List<DevGroupSlot> slots,
+                          Function<String, String> secrets) throws SQLException {
+        this.slots = List.copyOf(slots);
+        require(this.slots.stream().distinct().count() == this.slots.size(), "Duplicate DEV database slot.");
         HikariDataSource r = null, g = null, w = null, p = null;
+        var extras = new ArrayList<HikariDataSource>();
         try {
             require(registryPassword != null && !registryPassword.isBlank()
                     && groupPassword != null && !groupPassword.isBlank()
@@ -54,9 +71,9 @@ public final class RoutedDevPools implements AutoCloseable {
                 GroupDatabaseIdentity.verify(c, GROUP_DB, GROUP_ID);
             }
             validate(r, true);
-            try (var c = w.getConnection()) { verifyRegistryWriter(c); }
+            try (var c = w.getConnection()) { verifyRegistryWriter(c, !slots.isEmpty()); }
             validate(g, false);
-            p = pool(GROUP_DB, PARTICIPANT_USER, participantPassword);
+            p = pool(GROUP_DB, PARTICIPANT_USER, participantPassword, true);
             try (var c = p.getConnection()) {
                 verifyReader(c, GROUP_DB, PARTICIPANT_USER);
                 GroupDatabaseIdentity.verify(c, GROUP_DB, GROUP_ID);
@@ -65,9 +82,60 @@ public final class RoutedDevPools implements AutoCloseable {
             registry = r;
             registryWriter = w;
             group = g;
-            scoped = new ScopedGroupDataSource(new GroupDatabaseRouter(registry, REGISTRY_DB,
-                    Map.of(CONNECTION_REF, new GroupDatabaseRouter.GroupPool(GROUP_ID, GROUP_DB, group)), mfaPolicy));
+            var writers = new LinkedHashMap<String, GroupDatabaseRouter.GroupPool>();
+            var readers = new LinkedHashMap<String, GroupDatabaseRouter.GroupPool>();
+            writers.put(CONNECTION_REF, new GroupDatabaseRouter.GroupPool(GROUP_ID, GROUP_DB, group));
+            readers.put(CONNECTION_REF, new GroupDatabaseRouter.GroupPool(GROUP_ID, GROUP_DB, participant));
+            for (var slot : this.slots) {
+                String writerPassword = secrets.apply(slot.passwordKey(false));
+                String readerPassword = secrets.apply(slot.passwordKey(true));
+                require(writerPassword != null && !writerPassword.isBlank() && readerPassword != null
+                        && !readerPassword.isBlank() && !writerPassword.equals(readerPassword),
+                        "Distinct dedicated DEV slot passwords are required.");
+                var writer = pool(slot.database(), slot.writer(), writerPassword, false);
+                extras.add(writer);
+                try (var c = writer.getConnection()) {
+                    verifyWriter(c, slot.database(), slot.writer());
+                    GroupDatabaseIdentity.verify(c, slot.database(), slot.id());
+                }
+                validate(writer, false);
+                var reader = pool(slot.database(), slot.reader(), readerPassword, true);
+                extras.add(reader);
+                try (var c = reader.getConnection()) {
+                    verifyReader(c, slot.database(), slot.reader());
+                    GroupDatabaseIdentity.verify(c, slot.database(), slot.id());
+                }
+                // Unclaimed slots must be blank; never attach a previously populated database.
+                try (var c = r.getConnection(); var q = c.prepareStatement(
+                        "SELECT group_id,connection_ref,expected_database_name FROM public.gem_group WHERE group_id=? OR connection_ref=? OR expected_database_name=?")) {
+                    q.setObject(1, slot.id()); q.setString(2, slot.ref()); q.setString(3, slot.database());
+                    try (var rows = q.executeQuery()) {
+                        if (rows.next()) {
+                            require(slot.id().equals(rows.getObject(1,UUID.class)) && slot.ref().equals(rows.getString(2))
+                                    && slot.database().equals(rows.getString(3)) && !rows.next(), "DEV slot mapping conflict.");
+                        } else verifyEmptySlot(writer);
+                    }
+                }
+                writers.put(slot.ref(), new GroupDatabaseRouter.GroupPool(slot.id(), slot.database(), writer));
+                readers.put(slot.ref(), new GroupDatabaseRouter.GroupPool(slot.id(), slot.database(), reader));
+            }
+            try (var c = r.getConnection(); var q = c.createStatement(); var rows = q.executeQuery("""
+                    SELECT group_id,connection_ref,expected_database_name FROM public.gem_group
+                    WHERE connection_ref LIKE 'gem-dev-slot-%'
+                    """)) {
+                while (rows.next()) {
+                    var configured = writers.get(rows.getString(2));
+                    require(configured != null && configured.groupId().equals(rows.getObject(1,UUID.class))
+                            && configured.databaseName().equals(rows.getString(3)),
+                            "A claimed DEV database slot is missing from startup configuration.");
+                }
+            }
+            extraPools = List.copyOf(extras);
+            groupPools = Map.copyOf(writers);
+            participantPools = Map.copyOf(readers);
+            scoped = new ScopedGroupDataSource(new GroupDatabaseRouter(registry, REGISTRY_DB, groupPools, mfaPolicy));
         } catch (SQLException | RuntimeException | Error failure) {
+            extras.forEach(HikariDataSource::close);
             if (p != null) p.close();
             if (w != null) w.close();
             if (g != null) g.close();
@@ -78,21 +146,60 @@ public final class RoutedDevPools implements AutoCloseable {
 
     public DataSource registry() { return registry; }
     public DataSource registryWriter() { return registryWriter; }
-    public SecureParticipantReader participantReader() { return new SecureParticipantReader(registry, participant); }
-    // Only this preconfigured group passed startup physical identity and V011
+    public SecureParticipantReader participantReader() { return new SecureParticipantReader(registry, participantPools); }
+    // Only these preconfigured groups passed startup physical identity and V011
     // validation. Every subsequent group request rechecks identity in the router.
     public boolean configuredGroup(UUID id, String ref, String db) {
-        return GROUP_ID.equals(id) && CONNECTION_REF.equals(ref) && GROUP_DB.equals(db);
+        var pool = ref == null ? null : groupPools.get(ref);
+        return pool != null && pool.groupId().equals(id) && pool.databaseName().equals(db);
+    }
+    public List<DevGroupSlot> slots() { return slots; }
+    // Recheck an unused slot at allocation time rather than rely on startup.
+    public boolean emptySlot(DevGroupSlot slot) {
+        if (!slots.contains(slot)) return false;
+        try {
+            var pool = groupPools.get(slot.ref()).dataSource();
+            try (var c = pool.getConnection()) {
+                GroupDatabaseIdentity.verify(c,slot.database(),slot.id());
+                verifyWriter(c,slot.database(),slot.writer());
+            }
+            verifyEmptySlot(pool);
+            return true;
+        } catch (SQLException | RuntimeException failure) { return false; }
+    }
+    private static void verifyEmptySlot(DataSource pool) throws SQLException {
+        try (var c = pool.getConnection(); var q = c.createStatement()) {
+            // Every business table must be empty, including master data and score history.
+            var tables = new ArrayList<String>();
+            try (var rows = q.executeQuery("""
+                    SELECT relname FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+                    WHERE n.nspname='public' AND t.relkind='r'
+                      AND relname NOT IN ('gem_group_identity','flyway_schema_history')
+                    """)) {
+                while (rows.next()) tables.add(rows.getString(1));
+            }
+            require(tables.size() == 39, "Unexpected DEV slot table count.");
+            for (String table : tables) {
+                require(table.matches("[a-z_]+"), "Unexpected DEV slot table.");
+                try (var rows = q.executeQuery("SELECT EXISTS(SELECT 1 FROM public.\"" + table + "\" LIMIT 1)")) {
+                    require(rows.next() && !rows.getBoolean(1), "Unclaimed DEV slot contains business data.");
+                }
+            }
+        }
     }
     public ScopedGroupDataSource scoped() { return scoped; }
 
     private static HikariDataSource pool(String db, String user, String password) {
+        return pool(db, user, password, REGISTRY_USER.equals(user) || PARTICIPANT_USER.equals(user));
+    }
+
+    private static HikariDataSource pool(String db, String user, String password, boolean readOnly) {
         var config = new HikariConfig();
         config.setJdbcUrl("jdbc:postgresql://127.0.0.1:5432/" + db);
         config.setUsername(user);
         config.setPassword(password);
         config.setPoolName("gem-runtime-" + user);
-        config.setReadOnly(REGISTRY_USER.equals(user) || PARTICIPANT_USER.equals(user));
+        config.setReadOnly(readOnly);
         config.setMaximumPoolSize(REGISTRY_DB.equals(db) ? 4 : 8);
         config.setMinimumIdle(0);
         config.setConnectionTimeout(5000);
@@ -129,7 +236,9 @@ public final class RoutedDevPools implements AutoCloseable {
         }
     }
 
-    static void verifyWriter(Connection c) throws SQLException {
+    static void verifyWriter(Connection c) throws SQLException { verifyWriter(c, GROUP_DB, GROUP_USER); }
+
+    static void verifyWriter(Connection c, String db, String user) throws SQLException {
         require(!c.isReadOnly(), "DEV group runtime pool must permit writes.");
         try (var statement = c.createStatement();
              var rows = statement.executeQuery("""
@@ -167,7 +276,7 @@ public final class RoutedDevPools implements AutoCloseable {
                      FROM pg_roles r CROSS JOIN (SELECT ARRAY['contest_result', 'course', 'course_hole', 'course_tee', 'course_tee_combo_hole', 'grouping', 'grouping_player', 'hole_score', 'player', 'player_winnings', 'prize_schedule', 'prize_schedule_payout', 'prize_winning', 'round', 'round_correction_log', 'round_event', 'round_hole_score', 'round_scramble_seed_round', 'round_team', 'round_team_exception', 'round_team_player', 'round_tee', 'round_tee_hole', 'score_history_entry', 'scorecard', 'team', 'team_hole_score', 'team_player', 'trip', 'trip_bill_inventory', 'trip_daily_update_delivery', 'trip_participant_portal', 'trip_participant_portal_round', 'trip_planned_round', 'trip_planned_round_event', 'trip_player', 'trip_player_payout_status', 'trip_tournament', 'trip_tournament_round'] AS names) business
                      WHERE r.rolname=current_user
                      """)) {
-            require(rows.next() && GROUP_DB.equals(rows.getString(1)) && GROUP_USER.equals(rows.getString(2))
+            require(rows.next() && db.equals(rows.getString(1)) && user.equals(rows.getString(2))
                     && rows.getBoolean(3) && rows.getBoolean(4) && rows.getBoolean(5)
                     && rows.getBoolean(6) && rows.getBoolean(7) && rows.getBoolean(8)
                     && rows.getBoolean(9) && !rows.next(),
@@ -175,7 +284,9 @@ public final class RoutedDevPools implements AutoCloseable {
         }
     }
 
-    static void verifyRegistryWriter(Connection c) throws SQLException {
+    static void verifyRegistryWriter(Connection c) throws SQLException { verifyRegistryWriter(c, false); }
+
+    static void verifyRegistryWriter(Connection c, boolean allocateSlots) throws SQLException {
         require(!c.isReadOnly(), "System administration writer must permit writes.");
         try (var statement = c.createStatement();
              var rows = statement.executeQuery("""
@@ -195,8 +306,8 @@ public final class RoutedDevPools implements AutoCloseable {
                                     (has_table_privilege(current_user,t.oid,'INSERT,UPDATE')
                                     OR has_any_column_privilege(current_user,t.oid,'INSERT,UPDATE'))))
                             ELSE false END),
-                         NOT has_column_privilege(current_user,'public.gem_group','connection_ref','INSERT,UPDATE')
-                         AND NOT has_column_privilege(current_user,'public.gem_group','expected_database_name','INSERT,UPDATE')
+                         NOT has_column_privilege(current_user,'public.gem_group','connection_ref','UPDATE')
+                         AND NOT has_column_privilege(current_user,'public.gem_group','expected_database_name','UPDATE')
                          AND NOT has_column_privilege(current_user,'public.gem_group','group_id','UPDATE')
                          AND NOT has_column_privilege(current_user,'public.gem_group','slug','UPDATE')
                          AND NOT has_column_privilege(current_user,'public.gem_admin_user','identity_issuer','UPDATE')
@@ -221,11 +332,14 @@ public final class RoutedDevPools implements AutoCloseable {
                          AND has_column_privilege(current_user,'public.gem_group','display_name','INSERT')
                          AND has_column_privilege(current_user,'public.gem_group','status','UPDATE')
                          AND has_column_privilege(current_user,'public.gem_admin_user','system_admin','UPDATE')
-                         AND has_column_privilege(current_user,'public.gem_admin_access_request','status','UPDATE')
+                         AND has_column_privilege(current_user,'public.gem_admin_access_request','status','UPDATE'),
+                         has_column_privilege(current_user,'public.gem_group','connection_ref','INSERT')
+                         AND has_column_privilege(current_user,'public.gem_group','expected_database_name','INSERT')
                      FROM pg_roles r WHERE r.rolname=current_user
                      """)) {
             require(rows.next() && REGISTRY_DB.equals(rows.getString(1)) && REGISTRY_WRITER.equals(rows.getString(2))
                     && rows.getBoolean(3) && rows.getBoolean(4) && rows.getBoolean(5) && rows.getBoolean(6)
+                    && (!allocateSlots || rows.getBoolean(7))
                     && !rows.next(), "Unexpected registry writer identity or privileges.");
         }
     }
@@ -263,6 +377,7 @@ public final class RoutedDevPools implements AutoCloseable {
     }
 
     @Override public void close() {
+        extraPools.forEach(HikariDataSource::close);
         participant.close();
         registryWriter.close();
         group.close();

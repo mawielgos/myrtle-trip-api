@@ -18,6 +18,10 @@ import java.util.UUID;
  */
 public final class ScopedGroupDataSource extends AbstractDataSource {
     private final GroupDatabaseRouter router;
+    private static final ThreadLocal<String> AUTHORIZED_SLUG = new ThreadLocal<>();
+
+    /** Only set after the registry-authorized scope has opened. Never from HTTP input. */
+    public static String authorizedGroupSlug() { return AUTHORIZED_SLUG.get(); }
     private final ThreadLocal<GroupDatabaseRouter.GroupPool> current = new ThreadLocal<>();
 
     public ScopedGroupDataSource(GroupDatabaseRouter router) {
@@ -32,17 +36,19 @@ public final class ScopedGroupDataSource extends AbstractDataSource {
     public <T> T inGroup(GroupDatabaseRouter.Identity identity, UUID groupId, ScopedWork<T> work)
             throws SQLException {
         Objects.requireNonNull(work);
-        if (current.get() != null) {
+        if (current.get() != null || AUTHORIZED_SLUG.get() != null) {
             throw new IllegalStateException("Nested group scopes are not supported.");
         }
         requireNoSpringContext();
         return router.withAuthorizedPool(identity, groupId, pool -> {
             current.set(pool);
+            AUTHORIZED_SLUG.set(pool.slug());
             try {
                 T result = work.execute();
                 requireNoSpringContext();
                 return result;
             } finally {
+                AUTHORIZED_SLUG.remove();
                 current.remove();
             }
         });

@@ -34,7 +34,10 @@ public final class GroupDatabaseRouter {
         }
     }
 
-    public record GroupPool(UUID groupId, String databaseName, DataSource dataSource) {
+    public record GroupPool(UUID groupId, String databaseName, DataSource dataSource, String slug) {
+        public GroupPool(UUID groupId, String databaseName, DataSource dataSource) {
+            this(groupId, databaseName, dataSource, null);
+        }
         public GroupPool {
             Objects.requireNonNull(groupId);
             Objects.requireNonNull(databaseName);
@@ -71,9 +74,11 @@ public final class GroupDatabaseRouter {
         this.pools = Map.copyOf(pools);
         this.mfaPolicy = Objects.requireNonNull(mfaPolicy);
         if (!mfaPolicy.isRequired() && (!RoutedDevPools.REGISTRY_DB.equals(registryDatabase)
-                || pools.size() != 1 || !pools.containsKey(RoutedDevPools.CONNECTION_REF)
+                || !pools.containsKey(RoutedDevPools.CONNECTION_REF)
                 || !RoutedDevPools.GROUP_DB.equals(pools.get(RoutedDevPools.CONNECTION_REF).databaseName())
-                || !RoutedDevPools.GROUP_ID.equals(pools.get(RoutedDevPools.CONNECTION_REF).groupId()))) {
+                || !RoutedDevPools.GROUP_ID.equals(pools.get(RoutedDevPools.CONNECTION_REF).groupId())
+                || pools.entrySet().stream().anyMatch(e -> !RoutedDevPools.CONNECTION_REF.equals(e.getKey())
+                        && !DevGroupSlot.allowed(e.getKey(),e.getValue().groupId(),e.getValue().databaseName())))) {
             throw new IllegalArgumentException("Relaxed MFA policy is restricted to the configured local DEV group.");
         }
     }
@@ -133,7 +138,7 @@ public final class GroupDatabaseRouter {
         // Same denial for unknown group, inactive user or missing permission.
         try (var connection = registry.getConnection();
              var statement = connection.prepareStatement("""
-                     SELECT g.connection_ref, g.expected_database_name
+                     SELECT g.connection_ref, g.expected_database_name, g.slug
                      FROM public.gem_group g
                      JOIN public.gem_admin_user a
                        ON a.identity_issuer=? AND a.identity_subject=? AND a.active
@@ -153,11 +158,12 @@ public final class GroupDatabaseRouter {
                 String ref = rows.getString(1);
                 String expectedDb = rows.getString(2);
                 GroupPool pool = ref == null ? null : pools.get(ref);
+                String slug = rows.getString(3);
                 if (pool == null || !groupId.equals(pool.groupId())
                         || !pool.databaseName().equals(expectedDb) || rows.next()) {
                     throw new AccessDenied();
                 }
-                return pool;
+                return new GroupPool(pool.groupId(), pool.databaseName(), pool.dataSource(), slug);
             }
         }
     }

@@ -26,12 +26,15 @@ public enum LocalDevUi {
 
     String origin() { return origin; }
 
-    /** Capture-only URL for the single configured local DEV group. */
+    /** Capture-only URL for the current authorized local DEV group. */
     public static String secureParticipantCaptureUrl(Environment env) {
         if (env.getActiveProfiles().length != 1 || !RuntimeModeGuard.SECURE.equals(env.getActiveProfiles()[0])) {
             throw new IllegalStateException("Secure DEV capture URL requires Secure DEV.");
         }
-        return from(env).origin() + "/participant?group=" + com.myrtletrip.system.routing.RoutedDevPools.GROUP_SLUG;
+        String slug = com.myrtletrip.system.routing.ScopedGroupDataSource.authorizedGroupSlug();
+        if (slug == null || slug.length() > 63 || !slug.matches("[a-z0-9]+(-[a-z0-9]+)*"))
+            throw new IllegalStateException("Secure DEV capture requires an authorized group scope.");
+        return from(env).origin() + "/participant?group=" + slug;
     }
 
     // Paths are formed only from fixed local routes, never a browser's

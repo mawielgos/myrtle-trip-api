@@ -124,6 +124,32 @@ class GroupDatabaseRouterTest {
     }
 
     @Test
+    void relaxedLocalScopeUsesVerifiedSecondGroupSlugAndClearsIt() throws SQLException {
+        var slot = new DevGroupSlot(1);
+        var policy = com.myrtletrip.system.security.DevMfaPolicyTest.relaxed();
+        var myrtle = mock(DataSource.class);
+        var local = new GroupDatabaseRouter(registry,RoutedDevPools.REGISTRY_DB, Map.of(
+                RoutedDevPools.CONNECTION_REF,new GroupDatabaseRouter.GroupPool(
+                        RoutedDevPools.GROUP_ID,RoutedDevPools.GROUP_DB,myrtle),
+                slot.ref(),new GroupDatabaseRouter.GroupPool(slot.id(),slot.database(),tenant)),policy);
+        when(route.getString(1)).thenReturn(slot.ref());
+        when(route.getString(2)).thenReturn(slot.database());
+        when(route.getString(3)).thenReturn("second-group");
+        var scoped = new ScopedGroupDataSource(local);
+        var env = new org.springframework.mock.env.MockEnvironment().withProperty("GEM_DEV_UI_MODE","vite");
+        env.setActiveProfiles("gem-secure-dev");
+        assertNull(ScopedGroupDataSource.authorizedGroupSlug());
+        scoped.inGroup(USER,slot.id(),() -> {
+            assertEquals("second-group",ScopedGroupDataSource.authorizedGroupSlug());
+            assertEquals("http://localhost:5173/participant?group=second-group",
+                    com.myrtletrip.system.security.LocalDevUi.secureParticipantCaptureUrl(env));
+            return null;
+        });
+        assertNull(ScopedGroupDataSource.authorizedGroupSlug());
+        verifyNoInteractions(myrtle,tenant);
+    }
+
+    @Test
     void verifiedMfaDoesNotOverrideRegistryDenial() throws SQLException {
         when(route.next()).thenReturn(false);
         var id = new GroupDatabaseRouter.Identity("issuer", "subject", true);

@@ -1,6 +1,7 @@
 package com.myrtletrip.system.security;
 
 import com.myrtletrip.system.routing.GroupRequestScope;
+import com.myrtletrip.system.routing.DevGroupSlot;
 import com.myrtletrip.system.routing.RoutedDevPools;
 import com.myrtletrip.system.routing.ScopedGroupDataSource;
 import org.springframework.context.annotation.Bean;
@@ -22,7 +23,8 @@ class RoutedDevConfiguration {
         return new RoutedDevPools(env.getProperty("GEM_ROUTED_REGISTRY_PASSWORD"),
                 env.getProperty("GEM_ROUTED_GROUP_PASSWORD"),
                 env.getProperty("GEM_ROUTED_REGISTRY_WRITER_PASSWORD"),
-                env.getProperty("GEM_ROUTED_PARTICIPANT_PASSWORD"), mfaPolicy);
+                env.getProperty("GEM_ROUTED_PARTICIPANT_PASSWORD"), mfaPolicy,
+                DevGroupSlot.parse(env.getProperty("GEM_DEV_GROUP_SLOTS")), env::getProperty);
     }
 
     @Bean
@@ -44,7 +46,8 @@ class RoutedDevConfiguration {
 
     @Bean
     SystemAdministrationService systemAdministrationService(RoutedDevPools pools, DevMfaPolicy mfaPolicy) {
-        return new SystemAdministrationService(pools.registryWriter(),pools::configuredGroup,mfaPolicy);
+        return new SystemAdministrationService(pools.registryWriter(),pools::configuredGroup,mfaPolicy,
+                pools.slots(),pools::emptySlot);
     }
 
     @Bean

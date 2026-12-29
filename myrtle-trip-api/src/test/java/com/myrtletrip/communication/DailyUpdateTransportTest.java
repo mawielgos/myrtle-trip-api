@@ -42,11 +42,11 @@ class DailyUpdateTransportTest {
         env.setActiveProfiles("gem-secure-dev");
         var transport = new DailyUpdateTransport(env);
         assertEquals("capture",transport.mode());
-        assertEquals("http://localhost:5173/participant?group=myrtle-beach",transport.publicUrl());
+        assertThrows(IllegalStateException.class,transport::publicUrl);
         assertThrows(IllegalStateException.class, () -> transport.send("Test",
                 new DailyUpdateMessage.Body("<p>Test</p>","Test", List.of()), List.of("test@example.invalid")));
         env.setProperty("GEM_DEV_UI_MODE","direct");
-        assertEquals("http://localhost:8082/participant?group=myrtle-beach",transport.publicUrl());
+        assertThrows(IllegalStateException.class,transport::publicUrl);
         env.setProperty("GEM_DEV_UI_MODE","untrusted");
         assertThrows(IllegalStateException.class,transport::publicUrl);
     }
