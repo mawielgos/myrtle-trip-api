@@ -17,7 +17,7 @@ public final class RuntimeModeGuard {
         require(active.length == 1 && MODES.contains(active[0]),
                 "Select exactly one supported local GEM profile: gem-offline-dev, gem-secure-dev or e2e.");
         String mode = active[0];
-        String port = SECURE.equals(mode) ? "8082" : ("e2e".equals(mode) ? "8081" : "8080");
+        String port = "e2e".equals(mode) ? "8081" : "8082";
         require("127.0.0.1".equals(env.getProperty("server.address"))
                 && port.equals(env.getProperty("server.port"))
                 && "none".equalsIgnoreCase(env.getProperty("server.forward-headers-strategy"))
@@ -25,6 +25,7 @@ public final class RuntimeModeGuard {
                 && !Boolean.parseBoolean(env.getProperty("server.ssl.enabled", "false")),
                 "Local GEM profile requires fixed loopback HTTP address, port and no proxy/context.");
         if (SECURE.equals(mode)) {
+            LocalDevUi.from(env);
             require("jdbc:gem:scope-required".equals(env.getProperty("spring.datasource.url"))
                     && "disabled".equals(env.getProperty("spring.datasource.username"))
                     && "disabled".equals(env.getProperty("spring.datasource.password")),

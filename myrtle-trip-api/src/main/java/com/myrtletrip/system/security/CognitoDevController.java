@@ -4,12 +4,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
 import java.net.URI;
 import org.springframework.context.annotation.Profile;
-import org.springframework.http.MediaType;
+import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.RequestAttribute;
-import org.springframework.web.util.HtmlUtils;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,29 +21,12 @@ import java.util.Map;
 class CognitoDevController {
     private final CognitoDevSettings settings;
     private final RegistryAuthorization authorization;
+    private final LocalDevUi ui;
 
-    CognitoDevController(CognitoDevSettings settings, RegistryAuthorization authorization) {
+    CognitoDevController(CognitoDevSettings settings, RegistryAuthorization authorization, Environment environment) {
         this.settings = settings;
         this.authorization = authorization;
-    }
-
-    @GetMapping(value = "/", produces = MediaType.TEXT_HTML_VALUE)
-    String home(@RequestAttribute("_csrf") CsrfToken csrf) {
-        return """
-                <!doctype html><html lang="en"><head><meta charset="utf-8">
-                <title>GEM DEV authentication</title></head><body>
-                <h1>GEM DEV authentication test</h1>
-                <p>Secure GEM DEV preview. Authenticated group administration. Communications and participant links are not enabled.</p>
-                <p><a href="/secure/">Open Secure DEV UI</a></p>
-                <p><a href="/oauth2/authorization/cognito">Sign in with Cognito</a></p>
-                <p><a href="/api/auth/session">Check session</a></p>
-                <p><a href="/api/auth/permissions">Check registry permissions</a></p>
-                <form method="post" action="/logout">
-                  <input type="hidden" name="%s" value="%s">
-                  <button type="submit">Sign out</button>
-                </form>
-                </body></html>
-                """.formatted(HtmlUtils.htmlEscape(csrf.getParameterName()), HtmlUtils.htmlEscape(csrf.getToken()));
+        this.ui = LocalDevUi.from(environment);
     }
 
     @GetMapping("/api/auth/session")
@@ -98,7 +80,7 @@ class CognitoDevController {
     @GetMapping("/signed-out")
     ResponseEntity<Void> signedOut() {
         return ResponseEntity.status(HttpStatus.SEE_OTHER)
-                .location(URI.create("/secure/")).cacheControl(CacheControl.noStore()).build();
+                .location(URI.create(ui.returnToUi(""))).cacheControl(CacheControl.noStore()).build();
     }
 
     record CsrfView(String parameterName, String headerName, String token) {}
@@ -106,7 +88,7 @@ class CognitoDevController {
     @GetMapping("/auth-error")
     ResponseEntity<?> authError() {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
-                "authenticated", false, "message", "Sign-in was not completed. Return to http://localhost:8082/ to retry."));
+                "authenticated", false, "message", "Sign-in was not completed. Return to " + ui.origin() + "/ to retry."));
     }
 
     private static ResponseEntity<?> unauthorized() {

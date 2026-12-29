@@ -13,6 +13,8 @@ import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
@@ -51,12 +53,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.properties.hibernate.cache.use_query_cache=false",
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
         "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect", "spring.jpa.database=postgresql",
-        "gem.mail.mode=capture",
+        "gem.mail.mode=capture", "GEM_DEV_UI_MODE=direct",
         "GEM_COGNITO_REGION=us-east-2", "GEM_COGNITO_USER_POOL_ID=us-east-2_DevFixture",
         "GEM_COGNITO_CLIENT_ID=gemdevclient123456", "GEM_COGNITO_CLIENT_SECRET=fixture-secret-never-log-1234",
         "GEM_COGNITO_DOMAIN_PREFIX=gem-dev-123456789012-us-east-2"
 })
 class SecureDevRequestBoundaryTest {
+    @DynamicPropertySource
+    static void commonUiPath(DynamicPropertyRegistry registry) {
+        registry.add("GEM_UI_DIST", UnifiedOfflineRuntimeTest.BUILD::toString);
+    }
+
     static final UUID GROUP = UUID.fromString("aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa");
     static final String HEADER = GroupRequestScope.GROUP_HEADER;
 
@@ -90,7 +97,13 @@ class SecureDevRequestBoundaryTest {
         reset(scoped,system);
         when(scoped.inGroup(any(), any(), any())).thenAnswer(call ->
                 ((ScopedGroupDataSource.ScopedWork<?>)call.getArgument(2)).execute());
-        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+                .defaultRequest(get("/").header("Host", "localhost:8082").with(request -> {
+                    request.setServerName("localhost");
+                    request.setServerPort(8082);
+                    return request;
+                }))
+                .apply(springSecurity()).build();
     }
 
     private static OAuth2AuthenticationToken login(boolean mfa, boolean expired, String registration) {
@@ -200,13 +213,23 @@ class SecureDevRequestBoundaryTest {
     }
 
     @Test void publicSecureShellDoesNotOpenGroupScope() throws Exception {
+        mvc.perform(get("/api/runtime").param("mode","offline")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.mode").value("secure"))
+                .andExpect(header().string("Cache-Control","no-store"));
+        mvc.perform(get("/secure/?group=myrtle-beach"))
+                .andExpect(status().isFound()).andExpect(redirectedUrl("/?group=myrtle-beach"));
+        mvc.perform(get("/trips")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/participant")).andExpect(status().isUnauthorized());
         mvc.perform(get("/secure")).andExpect(status().isFound())
-                .andExpect(redirectedUrl("/secure/"));
-        mvc.perform(get("/secure/")).andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith("text/html"));
-        mvc.perform(get("/secure/assets/not-installed-test-file.js")).andExpect(status().isNotFound());
+                .andExpect(redirectedUrl("/"));
+        mvc.perform(get("/")).andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/html"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Common UI fixture")));
+        mvc.perform(get("/assets/fixture.js")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("fixture")));
+        mvc.perform(get("/assets/not-installed-test-file.js")).andExpect(status().isNotFound());
         mvc.perform(get("/secure/private/anything")).andExpect(status().isUnauthorized());
-        mvc.perform(post("/secure/").with(authentication(login(true,false,"cognito"))).with(csrf()))
+        mvc.perform(post("/").with(authentication(login(true,false,"cognito"))).with(csrf()))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(scoped);
     }
@@ -214,7 +237,7 @@ class SecureDevRequestBoundaryTest {
     @Test void invalidOidcCallbackReturnsToSecureSignInWithoutGroupScope() throws Exception {
         mvc.perform(get("/login/oauth2/code/cognito").param("code","fake").param("state","invalid"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/secure/?login=failed"));
+                .andExpect(redirectedUrl("/?login=failed"));
         verifyNoInteractions(scoped);
     }
 
@@ -243,7 +266,7 @@ class SecureDevRequestBoundaryTest {
                 .andExpect(redirectedUrl(CognitoDevSettingsTest.settings().logoutUrl()));
         org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid());
         mvc.perform(get("/signed-out")).andExpect(status().isSeeOther())
-                .andExpect(redirectedUrl("/secure/"));
+                .andExpect(redirectedUrl("/"));
         mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())).andExpect(status().isUnauthorized());
         verifyNoInteractions(scoped);
     }

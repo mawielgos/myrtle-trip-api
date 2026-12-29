@@ -4,6 +4,7 @@ param(
     [string]$UserPoolId = 'us-east-2_RMg8bc3aK',
     [string]$ClientId = '31jp05fc4aloat6rp4vqtekhh7',
     [string]$DomainPrefix = 'gem-dev-178766618462-us-east-2',
+    [ValidateSet('vite','direct')][string]$UiMode = 'vite',
     [string]$JavaHome = 'C:\Program Files\Java\jdk-21.0.10'
 )
 $ErrorActionPreference='Stop'
@@ -28,7 +29,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $JavaHome 'bin\javac.exe') -PathType
     throw 'GEM requires a Java 21 JDK. Supply -JavaHome with the Java 21 installation directory.'
 }
 $oldEnv=@{}
-foreach ($name in @('GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD','GEM_ROUTED_REGISTRY_WRITER_PASSWORD','SPRING_PROFILES_ACTIVE','GEM_MAIL_MODE','JAVA_HOME','Path')) {
+foreach ($name in @('GEM_DEV_UI_MODE','GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD','GEM_ROUTED_REGISTRY_WRITER_PASSWORD','SPRING_PROFILES_ACTIVE','GEM_MAIL_MODE','JAVA_HOME','Path')) {
     $oldEnv[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $pushed=$false
@@ -50,6 +51,7 @@ try {
         if (-not [Environment]::GetEnvironmentVariable($reader,'Process')) { throw 'All DEV runtime passwords are required.' }
     }
     $env:SPRING_PROFILES_ACTIVE='gem-secure-dev'
+    $env:GEM_DEV_UI_MODE=$UiMode
     $env:GEM_MAIL_MODE='capture'
     $env:GEM_COGNITO_REGION=$Region
     $env:GEM_COGNITO_USER_POOL_ID=$UserPoolId
@@ -57,7 +59,11 @@ try {
     $env:GEM_COGNITO_DOMAIN_PREFIX=$DomainPrefix
     Push-Location $Root
     $pushed=$true
-    Write-Host 'Starting main GEM API in secure authenticated DEV mode: http://localhost:8082/secure/'
+    if ($UiMode -eq 'vite') {
+        Write-Host 'Starting Secure DEV API on 8082. Run npm run dev in the UI project; use http://localhost:5173/'
+    } else {
+        Write-Host 'Starting Secure DEV built UI at http://localhost:8082/ (run npm run build in UI first).'
+    }
     Write-Host 'Only dedicated local registry reader/writer and DEV group writer are used; no PROD or startup migrations.'
     Write-Host 'Ensure the standalone auth-dev harness is stopped. Ctrl+C stops the preview.'
     & $Mvnw '-f' $Pom 'spring-boot:run'

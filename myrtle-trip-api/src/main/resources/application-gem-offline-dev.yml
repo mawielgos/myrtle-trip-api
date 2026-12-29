@@ -1,7 +1,7 @@
 # Explicitly selected offline developer workflow only. No network login.
 server:
   address: 127.0.0.1
-  port: 8080
+  port: 8082
   forward-headers-strategy: none
 gem:
   mail:

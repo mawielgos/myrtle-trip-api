@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -83,6 +84,7 @@ class CognitoDevSecurity {
                                  ClientRegistrationRepository registrations, GroupRequestScope scope,
                                  Environment environment) throws Exception {
         RuntimeModeGuard.requireSafe(environment);
+        LocalDevUi ui = LocalDevUi.from(environment);
         // This exact matcher is shared by the authorization rules and scope filter.
         RequestMatcher groupRoute = GroupAdministrativeRoutes::matches;
         RequestMatcher systemRoute = SystemAdministrativeRoutes::matches;
@@ -90,16 +92,6 @@ class CognitoDevSecurity {
         Filter routed = (request, response, chain) -> {
             if (request instanceof HttpServletRequest httpRequest &&
                     (groupRoute.matches(httpRequest) || systemRoute.matches(httpRequest))) {
-                // Existing offline controllers may advertise CORS. Secure DEV
-                // authorizes only same-origin browser requests; no cross-origin
-                // credentialed access or fallback to an unscoped controller.
-                String origin = httpRequest.getHeader("Origin");
-                if (origin != null && !"http://localhost:8082".equals(origin)) {
-                    var denied = (HttpServletResponse) response;
-                    denied.setHeader("Cache-Control", "no-store");
-                    denied.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                    return;
-                }
                 if (systemRoute.matches(httpRequest)) {
                     var result = (HttpServletResponse) response;
                     result.setHeader("Cache-Control", "no-store");
@@ -118,6 +110,24 @@ class CognitoDevSecurity {
                 chain.doFilter(request, response);
             }
         };
+        // Check the actual browser-facing host and Origin before CSRF,
+        // authentication, logout, registry access or group routing. Do not
+        // use forwarded headers. Provider callbacks keep the fixed 8082 URI
+        // and are independently verified by the OAuth state/nonce/PKCE flow.
+        Filter browserBoundary = (request, response, chain) -> {
+            if (request instanceof HttpServletRequest httpRequest) {
+                String path = httpRequest.getRequestURI();
+                boolean protectedBrowserPath = (path.startsWith("/api/") && !"/api/runtime".equals(path))
+                        || "/oauth2/authorization/cognito".equals(path) || "/logout".equals(path);
+                if (protectedBrowserPath && !ui.allows(httpRequest)) {
+                    var denied = (HttpServletResponse) response;
+                    denied.setHeader("Cache-Control", "no-store");
+                    denied.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return;
+                }
+            }
+            chain.doFilter(request, response);
+        };
         // Require a fresh interactive sign-in, not a silent provider-cookie login.
         var resolver = new DefaultOAuth2AuthorizationRequestResolver(registrations, "/oauth2/authorization");
         resolver.setAuthorizationRequestCustomizer(builder ->
@@ -125,18 +135,20 @@ class CognitoDevSecurity {
         http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/", "/signed-out", "/auth-error",
                                 "/oauth2/authorization/cognito", "/login/oauth2/code/cognito",
-                                "/secure", "/secure/", "/secure/assets/**").permitAll()
+                                "/secure", "/secure/", "/assets/**", "/gem-icon.ico",
+                                "/gem-touch-icon.png", "/favicon.svg", "/icons.svg", "/api/runtime").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions",
                                 "/api/auth/csrf").authenticated()
                         .requestMatchers(groupRoute, systemRoute).authenticated()
                         .anyRequest().denyAll())
                 .requestCache(cache -> cache.disable())
+                .addFilterBefore(browserBoundary, CsrfFilter.class)
                 .addFilterAfter(routed, AuthorizationFilter.class)
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .oauth2Login(login -> login
                         .loginPage("/")
-                        .defaultSuccessUrl("/secure/", true)
-                        .failureUrl("/secure/?login=failed")
+                        .defaultSuccessUrl(ui.returnToUi(""), true)
+                        .failureUrl(ui.returnToUi("?login=failed"))
                         .authorizedClientRepository(authorizedClients)
                         .authorizationEndpoint(endpoint -> endpoint.authorizationRequestResolver(resolver))
                         .userInfoEndpoint(user -> user.oidcUserService(verifyCognitoIdentity(settings))))

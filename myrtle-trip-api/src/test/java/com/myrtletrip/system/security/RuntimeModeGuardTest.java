@@ -35,7 +35,11 @@ class RuntimeModeGuardTest {
     }
 
     @Test void explicitOfflineWorksWithoutCognitoOrRegistryCredentials() {
-        assertDoesNotThrow(() -> RuntimeModeGuard.requireSafe(local(RuntimeModeGuard.OFFLINE, "8080", "myrtle_trip")));
+        assertDoesNotThrow(() -> RuntimeModeGuard.requireSafe(local(RuntimeModeGuard.OFFLINE, "8082", "myrtle_trip")));
+    }
+
+    @Test void oldOfflinePortIsNoLongerAnAllowedRuntime() {
+        assertThrows(IllegalStateException.class, () -> RuntimeModeGuard.requireSafe(local(RuntimeModeGuard.OFFLINE, "8080", "myrtle_trip")));
     }
 
     @Test void isolatedE2eStillWorks() {
@@ -43,11 +47,14 @@ class RuntimeModeGuardTest {
     }
 
     @Test void explicitSecureConfigurationWorks() {
-        assertDoesNotThrow(() -> RuntimeModeGuard.requireSafe(secure()));
+        assertDoesNotThrow(() -> RuntimeModeGuard.requireSafe(secure().withProperty("GEM_DEV_UI_MODE","direct")));
+        assertDoesNotThrow(() -> RuntimeModeGuard.requireSafe(secure().withProperty("GEM_DEV_UI_MODE","vite")));
+        assertThrows(IllegalStateException.class,
+                () -> RuntimeModeGuard.requireSafe(secure().withProperty("GEM_DEV_UI_MODE","https://untrusted.example")));
     }
 
     @Test void noDefaultOrUnknownOrCombinedMode() {
-        var env = local(RuntimeModeGuard.OFFLINE, "8080", "myrtle_trip");
+        var env = local(RuntimeModeGuard.OFFLINE, "8082", "myrtle_trip");
         env.setActiveProfiles();
         assertThrows(IllegalStateException.class, () -> RuntimeModeGuard.requireSafe(env));
         env.setActiveProfiles("prod");
@@ -57,7 +64,7 @@ class RuntimeModeGuardTest {
     }
 
     @Test void offlineNeverTargetsProdRemoteOrAlternateDatabases() {
-        var env = local(RuntimeModeGuard.OFFLINE, "8080", "myrtle_trip");
+        var env = local(RuntimeModeGuard.OFFLINE, "8082", "myrtle_trip");
         for (String url : new String[] {
                 "jdbc:postgresql://localhost:5432/myrtle_trip_prod",
                 "jdbc:postgresql://remote.example:5432/myrtle_trip",
@@ -70,7 +77,7 @@ class RuntimeModeGuardTest {
     }
 
     @Test void noPublicListenersOrForwardedHeadersOrLiveMail() {
-        var env = local(RuntimeModeGuard.OFFLINE, "8080", "myrtle_trip");
+        var env = local(RuntimeModeGuard.OFFLINE, "8082", "myrtle_trip");
         env.setProperty("server.address","0.0.0.0");
         assertThrows(IllegalStateException.class, () -> RuntimeModeGuard.requireSafe(env));
         env.setProperty("server.address","127.0.0.1");
