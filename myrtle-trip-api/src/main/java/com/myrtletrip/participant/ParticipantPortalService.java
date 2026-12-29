@@ -122,6 +122,11 @@ public class ParticipantPortalService {
 
     @Transactional(readOnly = true)
     public Optional<PublishedEvent> getPublishedEvent(String token) {
+        return readPublishedEvent(jdbc, mapper, token);
+    }
+
+    // Shared fixed projection for the offline service and the isolated secure reader.
+    public static Optional<PublishedEvent> readPublishedEvent(JdbcTemplate jdbc, JsonMapper mapper, String token) {
         if (token == null || !TOKEN_PATTERN.matcher(token).matches()) {
             return Optional.empty();
         }

@@ -135,7 +135,7 @@ class CognitoDevSecurity {
         http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/", "/signed-out", "/auth-error",
                                 "/oauth2/authorization/cognito", "/login/oauth2/code/cognito",
-                                "/secure", "/secure/", "/assets/**", "/gem-icon.ico",
+                                "/secure", "/secure/", "/participant", "/api/participant/event", "/assets/**", "/gem-icon.ico",
                                 "/gem-touch-icon.png", "/favicon.svg", "/icons.svg", "/api/runtime").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions",
                                 "/api/auth/csrf").authenticated()

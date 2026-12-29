@@ -4,6 +4,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+@org.springframework.context.annotation.Profile("!gem-secure-dev")
 @RestController
 @RequestMapping("/api/participant")
 public class ParticipantPortalController {

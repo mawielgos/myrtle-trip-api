@@ -101,9 +101,15 @@ class SecureDevUiController {
     // Offline uses the existing browser routes and participant links; secure
     // mode keeps its hash router and never exposes these server-side routes.
     @GetMapping(value = {"/trips", "/trips/**", "/rounds", "/rounds/**",
-            "/admin", "/admin/**", "/participant"}, produces = MediaType.TEXT_HTML_VALUE)
+            "/admin", "/admin/**"}, produces = MediaType.TEXT_HTML_VALUE)
     ResponseEntity<Resource> offlineRoutes() {
         return "secure".equals(mode) ? ResponseEntity.status(HttpStatus.FORBIDDEN).build() : ui();
+    }
+
+    @GetMapping(value = "/participant", produces = MediaType.TEXT_HTML_VALUE)
+    ResponseEntity<Resource> participant() {
+        // Vite serves its own common shell; no redirect that could lose a link's group.
+        return secureUi == LocalDevUi.VITE ? ResponseEntity.status(HttpStatus.FORBIDDEN).build() : ui();
     }
 
     @GetMapping({"/gem-icon.ico", "/gem-touch-icon.png", "/favicon.svg", "/icons.svg"})

@@ -107,6 +107,7 @@ class UnifiedOfflineRuntimeTest {
         mvc.perform(get("/api/trips").header(GroupRequestScope.GROUP_HEADER,id)).andExpect(status().isForbidden());
         mvc.perform(post("/api/trips").header(GroupRequestScope.GROUP_HEADER,id)).andExpect(status().isForbidden());
         mvc.perform(post("/api/trips").header("X-CSRF-TOKEN","old-token")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/participant/event").header("X-GEM-Participant-Group","myrtle-beach")).andExpect(status().isForbidden());
         mvc.perform(get("/api/auth/session")).andExpect(status().isForbidden());
         mvc.perform(get("/api/system/overview")).andExpect(status().isForbidden());
         assertEquals(0,trips.requests.get());

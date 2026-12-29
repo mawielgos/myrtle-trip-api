@@ -24,7 +24,8 @@ class LocalOfflineSecurity {
                         // restart on the shared port. Never reinterpret its scoped
                         // request as an offline operation on the ordinary datasource.
                         .requestMatchers(request -> request.getHeader(GroupRequestScope.GROUP_HEADER) != null
-                                || request.getHeader("X-CSRF-TOKEN") != null).denyAll()
+                                || request.getHeader("X-CSRF-TOKEN") != null
+                                || request.getHeader(com.myrtletrip.system.routing.SecureParticipantReader.GROUP_HEADER) != null).denyAll()
                         .requestMatchers("/api/auth/**", "/api/system/**", "/oauth2/**",
                                 "/login/**", "/logout", "/signed-out", "/auth-error").denyAll()
                         .anyRequest().permitAll())

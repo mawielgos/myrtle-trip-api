@@ -54,6 +54,7 @@ class GroupAdministrativeRoutesTest {
             "GET /api/trips/9/strokes-per-day",
             "GET /api/trips/9/tournament",
             "GET /api/trips/9/tournament-standings",
+            "GET /api/trips/9/participant-portal",
             "GET /api/trips/9/workflow-readiness",
             "PATCH /api/rounds/9/team-assignment/scorecards/9/participation",
             "PATCH /api/scorecards/9/participation",
@@ -80,6 +81,9 @@ class GroupAdministrativeRoutesTest {
             "POST /api/trips/9/player-import/commit",
             "POST /api/trips/9/player-import/preview",
             "POST /api/trips/9/prizes/recalculate",
+            "POST /api/trips/9/participant-portal/publish",
+            "POST /api/trips/9/participant-portal/replace-link",
+            "POST /api/trips/9/participant-portal/disable",
             "POST /api/trips/9/reset-start",
             "POST /api/trips/9/restore",
             "PUT /api/admin/courses/tees/9",
@@ -121,7 +125,7 @@ class GroupAdministrativeRoutesTest {
 
     @Test void unknownOrNoncanonicalPathsAreNotScoped() {
         for (String path : List.of("/api/trips/0","/api/trips/01","/api/trips/%39",
-                "/api/trips/9;foo=bar","/api/trips/9/../10","/api/trips/9/participant-portal",
+                "/api/trips/9;foo=bar","/api/trips/9/../10","/api/trips/9/participant-portal/unknown",
                 "/api/trips/9/daily-update","/api/participant/event","/api/auth/session",
                 "/api/system/groups","/api/trips/9/unknown","/api/e2e/identity")) {
             assertFalse(GroupAdministrativeRoutes.matches(new MockHttpServletRequest("GET", path)), path);

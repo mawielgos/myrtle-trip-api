@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real HTTP security chain and group selection; only datasource/registry are mocked. */
 @SpringJUnitWebConfig(classes = {SecureDevRequestBoundaryTest.Fixture.class,
         CognitoDevSecurity.class, CognitoDevController.class,
-        SecureDevUiController.class, SecureDevUiAssets.class, SystemAdministrationController.class})
+        SecureDevUiController.class, SecureDevUiAssets.class, SystemAdministrationController.class, SecureParticipantController.class})
 @ActiveProfiles("gem-secure-dev")
 @TestPropertySource(properties = {
         "server.address=127.0.0.1", "server.port=8082", "server.forward-headers-strategy=none",
@@ -77,12 +77,16 @@ class SecureDevRequestBoundaryTest {
                     Optional.of(new RegistryAuthorization.Account(true, List.of())));
         }
         @Bean SystemAdministrationService systemAdministrationService() { return mock(SystemAdministrationService.class); }
+        @Bean com.myrtletrip.system.routing.SecureParticipantReader participantReader() { return mock(com.myrtletrip.system.routing.SecureParticipantReader.class); }
         @Bean Trips fixtureTrips() { return new Trips(); }
     }
 
     @RestController
     static class Trips {
         @GetMapping("/api/trips") Map<String, String> trips() { return Map.of("result","fixture"); }
+        @GetMapping("/api/trips/9/participant-portal") Map<String, String> portal() { return Map.of("result","portal"); }
+        @org.springframework.web.bind.annotation.PostMapping("/api/trips/9/participant-portal/publish")
+        Map<String,String> publish() { return Map.of("result","published"); }
         @GetMapping("/api/players") Map<String, String> players() { return Map.of("result","players"); }
         @org.springframework.web.bind.annotation.PostMapping("/api/trips")
         Map<String, String> create() { return Map.of("result","created"); }
@@ -91,10 +95,11 @@ class SecureDevRequestBoundaryTest {
     @Autowired WebApplicationContext context;
     @Autowired ScopedGroupDataSource scoped;
     @Autowired SystemAdministrationService system;
+    @Autowired com.myrtletrip.system.routing.SecureParticipantReader reader;
     MockMvc mvc;
 
     @BeforeEach void setup() throws Exception {
-        reset(scoped,system);
+        reset(scoped,system,reader);
         when(scoped.inGroup(any(), any(), any())).thenAnswer(call ->
                 ((ScopedGroupDataSource.ScopedWork<?>)call.getArgument(2)).execute());
         mvc = MockMvcBuilders.webAppContextSetup(context)
@@ -161,12 +166,48 @@ class SecureDevRequestBoundaryTest {
 
     @Test void communicationsParticipantRegistryUnknownAndLegacyRoutesAreDenied() throws Exception {
         var auth = authentication(login(true,false,"cognito"));
-        for (String path : List.of("/api/trips/9/participant-portal","/api/trips/9/daily-update","/api/participant/event","/api/system/groups","/api/e2e/identity","/api/trips/unknown")) {
+        for (String path : List.of("/api/trips/9/daily-update","/api/participant/event/unknown","/api/system/groups","/api/e2e/identity","/api/trips/unknown")) {
             mvc.perform(get(path).with(auth).header(HEADER,GROUP.toString())).andExpect(status().isForbidden());
         }
         mvc.perform(post("/api/ghin/initialize").with(auth).with(csrf()).header(HEADER,GROUP.toString()))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(scoped);
+    }
+
+    @Test void publicReadIsSeparateFromAuthenticatedPublisher() throws Exception {
+        String token = "A".repeat(43);
+        String group = "X-GEM-Participant-Group";
+        var event = new com.myrtletrip.participant.ParticipantPortalService.PublishedEvent(
+                "Fixture", null, null, Instant.now(), List.of(), null);
+        when(reader.read("myrtle-beach", token)).thenReturn(Optional.of(event));
+        mvc.perform(get("/api/participant/event").header(group,"myrtle-beach").header("X-Event-Access-Token",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.eventName").value("Fixture"))
+                .andExpect(header().string("Cache-Control","no-store"));
+        mvc.perform(get("/api/participant/event").header("X-Event-Access-Token",token))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/participant/event").header(group,"myrtle-beach","other").header("X-Event-Access-Token",token))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/participant/event").header(group,"myrtle-beach").header("X-Event-Access-Token",token).header(HEADER,GROUP))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/participant/event").header(group,"myrtle-beach").header("X-Event-Access-Token",token).header("Origin","https://example.org"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/participant/event").with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/trips/9/participant-portal").header(HEADER,GROUP)).andExpect(status().isUnauthorized());
+        verify(reader).read("myrtle-beach", token);
+        verifyNoMoreInteractions(reader);
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void publishingRequiresScopedAdminAndCsrf() throws Exception {
+        var auth=authentication(login(true,false,"cognito"));
+        mvc.perform(get("/api/trips/9/participant-portal").header(HEADER,GROUP).with(auth))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/trips/9/participant-portal/publish").header(HEADER,GROUP).with(auth))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/trips/9/participant-portal/publish").header(HEADER,GROUP).with(auth).with(csrf()))
+                .andExpect(status().isOk());
+        verify(scoped,times(2)).inGroup(any(),eq(GROUP),any());
+        verifyNoInteractions(reader);
     }
 
     @Test void crossOriginAdministrativeRequestNeverOpensScope() throws Exception {
@@ -219,7 +260,7 @@ class SecureDevRequestBoundaryTest {
         mvc.perform(get("/secure/?group=myrtle-beach"))
                 .andExpect(status().isFound()).andExpect(redirectedUrl("/?group=myrtle-beach"));
         mvc.perform(get("/trips")).andExpect(status().isUnauthorized());
-        mvc.perform(get("/participant")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/participant")).andExpect(status().isOk());
         mvc.perform(get("/secure")).andExpect(status().isFound())
                 .andExpect(redirectedUrl("/"));
         mvc.perform(get("/")).andExpect(status().isOk())

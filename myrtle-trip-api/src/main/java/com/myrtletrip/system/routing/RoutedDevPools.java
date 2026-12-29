@@ -22,21 +22,24 @@ public final class RoutedDevPools implements AutoCloseable {
     public static final String GROUP_DB = "myrtle_trip";
     public static final String REGISTRY_USER = "gem_dev_registry_reader";
     public static final String REGISTRY_WRITER = "gem_dev_registry_writer";
+    public static final String PARTICIPANT_USER = "gem_dev_myrtle_reader";
     public static final String GROUP_USER = "gem_dev_myrtle_writer";
     public static final UUID GROUP_ID = UUID.fromString("ee3846bb-5b7f-4988-bc87-bb071b728424");
     static final String CONNECTION_REF = "myrtle-beach-dev";
     private final HikariDataSource registry;
     private final HikariDataSource group;
     private final HikariDataSource registryWriter;
+    private final HikariDataSource participant;
     private final ScopedGroupDataSource scoped;
 
-    public RoutedDevPools(String registryPassword, String groupPassword, String registryWriterPassword) throws SQLException {
-        HikariDataSource r = null, g = null, w = null;
+    public RoutedDevPools(String registryPassword, String groupPassword, String registryWriterPassword, String participantPassword) throws SQLException {
+        HikariDataSource r = null, g = null, w = null, p = null;
         try {
             require(registryPassword != null && !registryPassword.isBlank()
                     && groupPassword != null && !groupPassword.isBlank()
-                    && registryWriterPassword != null && !registryWriterPassword.isBlank(),
-                    "All three dedicated DEV runtime credentials are required.");
+                    && registryWriterPassword != null && !registryWriterPassword.isBlank()
+                    && participantPassword != null && !participantPassword.isBlank(),
+                    "All four dedicated DEV runtime credentials are required.");
             r = pool(REGISTRY_DB, REGISTRY_USER, registryPassword);
             g = pool(GROUP_DB, GROUP_USER, groupPassword);
             w = pool(REGISTRY_DB, REGISTRY_WRITER, registryWriterPassword);
@@ -51,12 +54,19 @@ public final class RoutedDevPools implements AutoCloseable {
             validate(r, true);
             try (var c = w.getConnection()) { verifyRegistryWriter(c); }
             validate(g, false);
+            p = pool(GROUP_DB, PARTICIPANT_USER, participantPassword);
+            try (var c = p.getConnection()) {
+                verifyReader(c, GROUP_DB, PARTICIPANT_USER);
+                GroupDatabaseIdentity.verify(c, GROUP_DB, GROUP_ID);
+            }
+            participant = p;
             registry = r;
             registryWriter = w;
             group = g;
             scoped = new ScopedGroupDataSource(new GroupDatabaseRouter(registry, REGISTRY_DB,
                     Map.of(CONNECTION_REF, new GroupDatabaseRouter.GroupPool(GROUP_ID, GROUP_DB, group))));
         } catch (SQLException | RuntimeException | Error failure) {
+            if (p != null) p.close();
             if (w != null) w.close();
             if (g != null) g.close();
             if (r != null) r.close();
@@ -66,6 +76,7 @@ public final class RoutedDevPools implements AutoCloseable {
 
     public DataSource registry() { return registry; }
     public DataSource registryWriter() { return registryWriter; }
+    public SecureParticipantReader participantReader() { return new SecureParticipantReader(registry, participant); }
     // Only this preconfigured group passed startup physical identity and V011
     // validation. Every subsequent group request rechecks identity in the router.
     public boolean configuredGroup(UUID id, String ref, String db) {
@@ -79,7 +90,7 @@ public final class RoutedDevPools implements AutoCloseable {
         config.setUsername(user);
         config.setPassword(password);
         config.setPoolName("gem-runtime-" + user);
-        config.setReadOnly(REGISTRY_USER.equals(user));
+        config.setReadOnly(REGISTRY_USER.equals(user) || PARTICIPANT_USER.equals(user));
         config.setMaximumPoolSize(REGISTRY_DB.equals(db) ? 4 : 8);
         config.setMinimumIdle(0);
         config.setConnectionTimeout(5000);
@@ -99,11 +110,13 @@ public final class RoutedDevPools implements AutoCloseable {
                             NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR
                                  r.rolreplication OR r.rolbypassrls),
                             NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid),
-                            NOT has_schema_privilege(current_user, 'public', 'CREATE'),
+                            NOT has_schema_privilege(current_user, 'public', 'CREATE')
+                                AND NOT has_database_privilege(current_user,current_database(),'CREATE'),
                             NOT EXISTS (
                                 SELECT 1 FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
                                 WHERE CASE WHEN n.nspname='public' AND t.relkind IN ('r','p','v','m','f')
-                                  THEN has_table_privilege(current_user,t.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                                  THEN (t.relowner=r.oid OR has_table_privilege(current_user,t.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                                     OR has_any_column_privilege(current_user,t.oid,'INSERT,UPDATE,REFERENCES'))
                                   ELSE false END)
                      FROM pg_roles r WHERE r.rolname=current_user
                      """)) {
@@ -248,6 +261,7 @@ public final class RoutedDevPools implements AutoCloseable {
     }
 
     @Override public void close() {
+        participant.close();
         registryWriter.close();
         group.close();
         registry.close();

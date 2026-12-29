@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 import java.util.Arrays;
 
 /** Explicit administrative API surface. Unknown paths and methods fail closed.
- * Public participant links, communications, registry management, and legacy
+ * Public participant links, daily update email, registry management, and legacy
  * standalone GHIN import endpoints are intentionally not enabled here.
  */
 final class GroupAdministrativeRoutes {
@@ -61,6 +61,7 @@ final class GroupAdministrativeRoutes {
                     "/api/trips/{tripId}/strokes-per-day",
                     "/api/trips/{tripId}/tournament",
                     "/api/trips/{tripId}/tournament-standings",
+                    "/api/trips/{tripId}/participant-portal",
                     "/api/trips/{tripId}/workflow-readiness"),
             "PATCH", patterns(
                     "/api/rounds/{roundId}/team-assignment/scorecards/{scorecardId}/participation",
@@ -89,6 +90,9 @@ final class GroupAdministrativeRoutes {
                     "/api/trips/{tripId}/player-import/commit",
                     "/api/trips/{tripId}/player-import/preview",
                     "/api/trips/{tripId}/prizes/recalculate",
+                    "/api/trips/{tripId}/participant-portal/publish",
+                    "/api/trips/{tripId}/participant-portal/replace-link",
+                    "/api/trips/{tripId}/participant-portal/disable",
                     "/api/trips/{tripId}/reset-start",
                     "/api/trips/{tripId}/restore"),
             "PUT", patterns(

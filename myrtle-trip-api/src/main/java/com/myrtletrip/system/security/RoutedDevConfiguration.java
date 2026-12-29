@@ -18,7 +18,13 @@ class RoutedDevConfiguration {
         RuntimeModeGuard.requireSafe(env);
         return new RoutedDevPools(env.getProperty("GEM_ROUTED_REGISTRY_PASSWORD"),
                 env.getProperty("GEM_ROUTED_GROUP_PASSWORD"),
-                env.getProperty("GEM_ROUTED_REGISTRY_WRITER_PASSWORD"));
+                env.getProperty("GEM_ROUTED_REGISTRY_WRITER_PASSWORD"),
+                env.getProperty("GEM_ROUTED_PARTICIPANT_PASSWORD"));
+    }
+
+    @Bean
+    com.myrtletrip.system.routing.SecureParticipantReader secureParticipantReader(RoutedDevPools pools) {
+        return pools.participantReader();
     }
 
     // The only DataSource bean. Both Boot JPA and JdbcTemplate use this.
