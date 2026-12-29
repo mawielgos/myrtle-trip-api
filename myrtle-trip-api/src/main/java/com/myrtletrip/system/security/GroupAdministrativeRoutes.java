@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 import java.util.Arrays;
 
 /** Explicit administrative API surface. Unknown paths and methods fail closed.
- * Public participant links, daily update email, registry management, and legacy
+ * Public participant links, registry management, and legacy
  * standalone GHIN import endpoints are intentionally not enabled here.
  */
 final class GroupAdministrativeRoutes {
@@ -62,6 +62,9 @@ final class GroupAdministrativeRoutes {
                     "/api/trips/{tripId}/tournament",
                     "/api/trips/{tripId}/tournament-standings",
                     "/api/trips/{tripId}/participant-portal",
+                    "/api/trips/{tripId}/daily-update",
+                    "/api/trips/{tripId}/daily-update/history",
+                    "/api/trips/{tripId}/daily-update/history/{deliveryUuid}",
                     "/api/trips/{tripId}/workflow-readiness"),
             "PATCH", patterns(
                     "/api/rounds/{roundId}/team-assignment/scorecards/{scorecardId}/participation",
@@ -91,6 +94,8 @@ final class GroupAdministrativeRoutes {
                     "/api/trips/{tripId}/player-import/preview",
                     "/api/trips/{tripId}/prizes/recalculate",
                     "/api/trips/{tripId}/participant-portal/publish",
+                    "/api/trips/{tripId}/daily-update/preview",
+                    "/api/trips/{tripId}/daily-update/send",
                     "/api/trips/{tripId}/participant-portal/replace-link",
                     "/api/trips/{tripId}/participant-portal/disable",
                     "/api/trips/{tripId}/reset-start",
@@ -130,7 +135,9 @@ final class GroupAdministrativeRoutes {
     private static List<Pattern> patterns(String... paths) {
         return Arrays.stream(paths).map(path -> Pattern.compile(
                 Arrays.stream(path.split("/", -1))
-                        .map(segment -> segment.startsWith("{") && segment.endsWith("}")
+                        .map(segment -> "{deliveryUuid}".equals(segment)
+                                ? "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                                : segment.startsWith("{") && segment.endsWith("}")
                                 ? "[1-9][0-9]{0,18}" : Pattern.quote(segment))
                         .collect(java.util.stream.Collectors.joining("/")))).toList();
     }

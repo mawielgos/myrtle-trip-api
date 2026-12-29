@@ -78,6 +78,17 @@ class RegistryAuthorizationTest {
         assertEquals(1, auth.resolve(user, MISSING).authorizedGroups().size());
         assertThrows(RegistryAuthorization.Denied.class, () -> auth.resolve(user, VERIFIED));
     }
+    @Test void relaxedLocalPolicyStillRequiresRegisteredActiveIdentityAndRoles() {
+        var policy = DevMfaPolicyTest.relaxed();
+        var admin = new RegistryAuthorization((i,s) -> Optional.of(new RegistryAuthorization.Account(true, List.of(assigned))), policy);
+        assertTrue(admin.resolve(user, MISSING).systemAdministrator());
+        assertEquals(1, admin.resolve(user, MISSING).authorizedGroups().size());
+        assertThrows(RegistryAuthorization.Denied.class, () -> admin.resolve(null,MISSING));
+        var unknown = new RegistryAuthorization((i,s) -> Optional.empty(), policy);
+        assertThrows(RegistryAuthorization.Denied.class, () -> unknown.resolve(user,MISSING));
+        var noRoles = new RegistryAuthorization((i,s) -> Optional.of(new RegistryAuthorization.Account(false, List.of())), policy);
+        assertThrows(RegistryAuthorization.Denied.class, () -> noRoles.resolve(user,MISSING));
+    }
     @Test void absentIdentityDoesNotConsultRegistry() {
         var auth = new RegistryAuthorization((i,s) -> { fail("Unexpected lookup"); return Optional.empty(); });
         assertThrows(RegistryAuthorization.Denied.class, () -> auth.resolve(null, VERIFIED));

@@ -38,10 +38,16 @@ final class SystemAdministrationService {
 
     private final DataSource registry;
     private final DatabaseMapping mapping;
+    private final DevMfaPolicy mfaPolicy;
 
     SystemAdministrationService(DataSource registry, DatabaseMapping mapping) {
+        this(registry, mapping, DevMfaPolicy.required());
+    }
+
+    SystemAdministrationService(DataSource registry, DatabaseMapping mapping, DevMfaPolicy mfaPolicy) {
         this.registry = Objects.requireNonNull(registry);
         this.mapping = Objects.requireNonNull(mapping);
+        this.mfaPolicy = Objects.requireNonNull(mfaPolicy);
     }
 
     Overview overview(Caller caller) {
@@ -239,7 +245,7 @@ final class SystemAdministrationService {
     }
     private UUID requireAdmin(Connection c, Caller caller) throws SQLException {
         requireIdentity(caller);
-        if (!caller.mfaVerified()) throw new Failure(403,"System Administration requires verified MFA.");
+        if (!mfaPolicy.permits(caller.mfaVerified())) throw new Failure(403,"System Administration requires verified MFA.");
         List<UUID> ids = query(c, """
                 SELECT admin_user_id FROM public.gem_admin_user
                 WHERE identity_issuer=? AND identity_subject=? AND active AND system_admin

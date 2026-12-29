@@ -5,6 +5,7 @@ param(
     [string]$ClientId = '31jp05fc4aloat6rp4vqtekhh7',
     [string]$DomainPrefix = 'gem-dev-178766618462-us-east-2',
     [ValidateSet('vite','direct')][string]$UiMode = 'vite',
+    [switch]$NoMfa,
     [string]$JavaHome = 'C:\Program Files\Java\jdk-21.0.10'
 )
 $ErrorActionPreference='Stop'
@@ -29,7 +30,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $JavaHome 'bin\javac.exe') -PathType
     throw 'GEM requires a Java 21 JDK. Supply -JavaHome with the Java 21 installation directory.'
 }
 $oldEnv=@{}
-foreach ($name in @('GEM_DEV_UI_MODE','GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD','GEM_ROUTED_REGISTRY_WRITER_PASSWORD','GEM_ROUTED_PARTICIPANT_PASSWORD','SPRING_PROFILES_ACTIVE','GEM_MAIL_MODE','JAVA_HOME','Path')) {
+foreach ($name in @('GEM_DEV_UI_MODE','GEM_DEV_REQUIRE_MFA','GEM_COGNITO_REGION','GEM_COGNITO_USER_POOL_ID','GEM_COGNITO_CLIENT_ID','GEM_COGNITO_CLIENT_SECRET','GEM_COGNITO_DOMAIN_PREFIX','GEM_ROUTED_REGISTRY_PASSWORD','GEM_ROUTED_GROUP_PASSWORD','GEM_ROUTED_REGISTRY_WRITER_PASSWORD','GEM_ROUTED_PARTICIPANT_PASSWORD','SPRING_PROFILES_ACTIVE','GEM_MAIL_MODE','JAVA_HOME','Path')) {
     $oldEnv[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
 }
 $pushed=$false
@@ -52,6 +53,7 @@ try {
     }
     $env:SPRING_PROFILES_ACTIVE='gem-secure-dev'
     $env:GEM_DEV_UI_MODE=$UiMode
+    $env:GEM_DEV_REQUIRE_MFA=if ($NoMfa) { 'false' } else { 'true' }
     $env:GEM_MAIL_MODE='capture'
     $env:GEM_COGNITO_REGION=$Region
     $env:GEM_COGNITO_USER_POOL_ID=$UserPoolId

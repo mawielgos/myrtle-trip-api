@@ -93,6 +93,37 @@ class GroupDatabaseRouterTest {
     }
 
     @Test
+    void relaxedPolicyOnlyWorksForFixedLocalDevMappingAndNeverOverridesRegistryDenial() throws SQLException {
+        var policy = com.myrtletrip.system.security.DevMfaPolicyTest.relaxed();
+        assertThrows(IllegalArgumentException.class, () -> new GroupDatabaseRouter(registry,SYSTEM,
+                Map.of("ref-a",new GroupDatabaseRouter.GroupPool(GROUP,DB,tenant)),policy));
+        var local = new GroupDatabaseRouter(registry,RoutedDevPools.REGISTRY_DB,
+                Map.of(RoutedDevPools.CONNECTION_REF,new GroupDatabaseRouter.GroupPool(
+                        RoutedDevPools.GROUP_ID,RoutedDevPools.GROUP_DB,tenant)),policy);
+        when(route.next()).thenReturn(false);
+        assertThrows(GroupDatabaseRouter.AccessDenied.class, () -> local.inGroup(USER,RoutedDevPools.GROUP_ID,c -> fail()));
+        verify(permission).setBoolean(5,true);
+        assertFalse(USER.systemAdminMfaVerified());
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    void relaxedLocalRoutingStillChecksPhysicalGroupIdentity() throws SQLException {
+        var policy = com.myrtletrip.system.security.DevMfaPolicyTest.relaxed();
+        var local = new GroupDatabaseRouter(registry,RoutedDevPools.REGISTRY_DB,
+                Map.of(RoutedDevPools.CONNECTION_REF,new GroupDatabaseRouter.GroupPool(
+                        RoutedDevPools.GROUP_ID,RoutedDevPools.GROUP_DB,tenant)),policy);
+        when(route.getString(1)).thenReturn(RoutedDevPools.CONNECTION_REF);
+        when(route.getString(2)).thenReturn(RoutedDevPools.GROUP_DB);
+        when(marker.getString(1)).thenReturn(RoutedDevPools.GROUP_DB);
+        when(marker.getObject(2,UUID.class)).thenReturn(RoutedDevPools.GROUP_ID);
+        assertEquals("ok", local.inGroup(USER,RoutedDevPools.GROUP_ID,c -> "ok"));
+        assertFalse(USER.systemAdminMfaVerified());
+        verify(permission).setBoolean(5,true);
+        verify(marker).getObject(2,UUID.class);
+    }
+
+    @Test
     void verifiedMfaDoesNotOverrideRegistryDenial() throws SQLException {
         when(route.next()).thenReturn(false);
         var id = new GroupDatabaseRouter.Identity("issuer", "subject", true);

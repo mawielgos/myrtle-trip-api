@@ -14,9 +14,12 @@ import static com.myrtletrip.system.security.SystemAdministrationService.*;
 class SystemAdministrationController {
     private final CognitoDevSettings settings;
     private final SystemAdministrationService service;
-    SystemAdministrationController(CognitoDevSettings settings,SystemAdministrationService service) {
+    private final DevMfaPolicy mfaPolicy;
+    SystemAdministrationController(CognitoDevSettings settings,SystemAdministrationService service,
+                                   org.springframework.core.env.Environment environment) {
         this.settings=settings;
         this.service=service;
+        this.mfaPolicy=DevMfaPolicy.from(environment);
     }
     private Caller caller() {
         var identity = CognitoDevSecurity.currentIdentity(settings);
@@ -31,7 +34,7 @@ class SystemAdministrationController {
     }
     private Caller admin() {
         Caller caller=caller();
-        if (!caller.mfaVerified()) throw new Failure(403,"System Administration requires verified MFA.");
+        if (!mfaPolicy.permits(caller.mfaVerified())) throw new Failure(403,"System Administration requires verified MFA.");
         return caller;
     }
     @GetMapping("/overview") ResponseEntity<Overview> overview() {

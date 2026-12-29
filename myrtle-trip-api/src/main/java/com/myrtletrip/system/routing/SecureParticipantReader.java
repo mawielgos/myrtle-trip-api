@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 public final class SecureParticipantReader {
     public static final String GROUP_HEADER = "X-GEM-Participant-Group";
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
-    private static final String SLUG = "myrtle-beach";
+    private static final String SLUG = RoutedDevPools.GROUP_SLUG;
     private final DataSource registry;
     private final DataSource reader;
     private final JsonMapper mapper = JsonMapper.builder().build();

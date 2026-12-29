@@ -1,5 +1,6 @@
 package com.myrtletrip.system.routing;
 
+import com.myrtletrip.system.security.DevMfaPolicy;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -55,12 +56,26 @@ public final class GroupDatabaseRouter {
     private final DataSource registry;
     private final String registryDatabase;
     private final Map<String, GroupPool> pools;
+    private final DevMfaPolicy mfaPolicy;
     private final ThreadLocal<Boolean> executing = new ThreadLocal<>();
 
     public GroupDatabaseRouter(DataSource registry, String registryDatabase, Map<String, GroupPool> pools) {
+        this(registry, registryDatabase, pools, DevMfaPolicy.required());
+    }
+
+    // Relaxation is possible only through the guarded local pool factory.
+    GroupDatabaseRouter(DataSource registry, String registryDatabase, Map<String, GroupPool> pools,
+                        DevMfaPolicy mfaPolicy) {
         this.registry = Objects.requireNonNull(registry);
         this.registryDatabase = Objects.requireNonNull(registryDatabase);
         this.pools = Map.copyOf(pools);
+        this.mfaPolicy = Objects.requireNonNull(mfaPolicy);
+        if (!mfaPolicy.isRequired() && (!RoutedDevPools.REGISTRY_DB.equals(registryDatabase)
+                || pools.size() != 1 || !pools.containsKey(RoutedDevPools.CONNECTION_REF)
+                || !RoutedDevPools.GROUP_DB.equals(pools.get(RoutedDevPools.CONNECTION_REF).databaseName())
+                || !RoutedDevPools.GROUP_ID.equals(pools.get(RoutedDevPools.CONNECTION_REF).groupId()))) {
+            throw new IllegalArgumentException("Relaxed MFA policy is restricted to the configured local DEV group.");
+        }
     }
 
     /**
@@ -132,7 +147,7 @@ public final class GroupDatabaseRouter {
             statement.setString(2, identity.subject());
             statement.setObject(3, groupId);
             statement.setString(4, registryDatabase);
-            statement.setBoolean(5, identity.systemAdminMfaVerified());
+            statement.setBoolean(5, mfaPolicy.permits(identity.systemAdminMfaVerified()));
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) throw new AccessDenied();
                 String ref = rows.getString(1);

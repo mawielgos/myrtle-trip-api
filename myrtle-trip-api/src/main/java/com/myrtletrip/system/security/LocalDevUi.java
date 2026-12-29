@@ -4,7 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.env.Environment;
 
 /** Fixed local browser origins only. The Cognito callback remains on the API. */
-enum LocalDevUi {
+public enum LocalDevUi {
     DIRECT("http://localhost:8082", "localhost:8082"),
     VITE("http://localhost:5173", "localhost:5173");
 
@@ -25,6 +25,14 @@ enum LocalDevUi {
     }
 
     String origin() { return origin; }
+
+    /** Capture-only URL for the single configured local DEV group. */
+    public static String secureParticipantCaptureUrl(Environment env) {
+        if (env.getActiveProfiles().length != 1 || !RuntimeModeGuard.SECURE.equals(env.getActiveProfiles()[0])) {
+            throw new IllegalStateException("Secure DEV capture URL requires Secure DEV.");
+        }
+        return from(env).origin() + "/participant?group=" + com.myrtletrip.system.routing.RoutedDevPools.GROUP_SLUG;
+    }
 
     // Paths are formed only from fixed local routes, never a browser's
     // Host, Origin, X-Forwarded-* headers, redirect parameter or Referer.

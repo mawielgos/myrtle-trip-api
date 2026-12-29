@@ -32,6 +32,25 @@ class DailyUpdateTransportTest {
         assertEquals("capture", transport.mode());
     }
 
+    @Test void secureDevAlwaysCapturesAndUsesOnlyConfiguredLocalGroupLink() throws Exception {
+        var env = new MockEnvironment().withProperty("gem.mail.mode", "smtp")
+                .withProperty("gem.mail.host", "smtp.example.invalid")
+                .withProperty("gem.mail.username", "sender@example.invalid")
+                .withProperty("gem.mail.password", "fixture")
+                .withProperty("gem.mail.participant-url", "https://external.example.invalid/participant")
+                .withProperty("GEM_DEV_UI_MODE","vite");
+        env.setActiveProfiles("gem-secure-dev");
+        var transport = new DailyUpdateTransport(env);
+        assertEquals("capture",transport.mode());
+        assertEquals("http://localhost:5173/participant?group=myrtle-beach",transport.publicUrl());
+        assertThrows(IllegalStateException.class, () -> transport.send("Test",
+                new DailyUpdateMessage.Body("<p>Test</p>","Test", List.of()), List.of("test@example.invalid")));
+        env.setProperty("GEM_DEV_UI_MODE","direct");
+        assertEquals("http://localhost:8082/participant?group=myrtle-beach",transport.publicUrl());
+        env.setProperty("GEM_DEV_UI_MODE","untrusted");
+        assertThrows(IllegalStateException.class,transport::publicUrl);
+    }
+
     @Test void captureWritesReviewableMimeMessageWithoutSmtp(@TempDir Path directory) throws Exception {
         var env = new MockEnvironment().withProperty("gem.mail.mode", "capture")
                 .withProperty("gem.mail.capture-dir", directory.toString())

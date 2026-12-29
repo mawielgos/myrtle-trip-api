@@ -31,8 +31,14 @@ final class RegistryAuthorization {
     }
 
     private final Lookup lookup;
+    private final DevMfaPolicy mfaPolicy;
 
-    RegistryAuthorization(Lookup lookup) { this.lookup = java.util.Objects.requireNonNull(lookup); }
+    RegistryAuthorization(Lookup lookup) { this(lookup, DevMfaPolicy.required()); }
+
+    RegistryAuthorization(Lookup lookup, DevMfaPolicy mfaPolicy) {
+        this.lookup = java.util.Objects.requireNonNull(lookup);
+        this.mfaPolicy = java.util.Objects.requireNonNull(mfaPolicy);
+    }
 
     Permissions resolve(CognitoIdentity identity, CognitoMfa.Evidence evidence) {
         if (identity == null) throw new Denied();
@@ -45,7 +51,7 @@ final class RegistryAuthorization {
         }
         // Even dual-role users must meet the System Administrator requirement.
         // Do not silently downgrade a System Administrator to Commissioner.
-        if (account.systemAdmin() && evidence != CognitoMfa.Evidence.VERIFIED) throw new Denied();
+        if (account.systemAdmin() && !mfaPolicy.permits(evidence == CognitoMfa.Evidence.VERIFIED)) throw new Denied();
         if (!account.systemAdmin() && account.groups().isEmpty()) throw new Denied();
         return new Permissions(account.systemAdmin(), account.groups());
     }

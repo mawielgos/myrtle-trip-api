@@ -17,6 +17,11 @@ public final class RuntimeModeGuard {
         require(active.length == 1 && MODES.contains(active[0]),
                 "Select exactly one supported local GEM profile: gem-offline-dev, gem-secure-dev or e2e.");
         String mode = active[0];
+        String mfa = env.getProperty("GEM_DEV_REQUIRE_MFA", "true");
+        require("true".equals(mfa) || "false".equals(mfa),
+                "GEM_DEV_REQUIRE_MFA must be exactly true or false.");
+        require(!"false".equals(mfa) || SECURE.equals(mode),
+                "Only the loopback Secure DEV profile may relax MFA.");
         String port = "e2e".equals(mode) ? "8081" : "8082";
         require("127.0.0.1".equals(env.getProperty("server.address"))
                 && port.equals(env.getProperty("server.port"))

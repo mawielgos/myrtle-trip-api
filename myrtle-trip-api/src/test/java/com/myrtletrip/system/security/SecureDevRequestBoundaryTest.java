@@ -72,9 +72,9 @@ class SecureDevRequestBoundaryTest {
     static class Fixture {
         @Bean ScopedGroupDataSource scoped() { return mock(ScopedGroupDataSource.class); }
         @Bean GroupRequestScope groupRequestScope(ScopedGroupDataSource scoped) { return new GroupRequestScope(scoped); }
-        @Bean RegistryAuthorization authorization() {
+        @Bean RegistryAuthorization authorization(org.springframework.core.env.Environment env) {
             return new RegistryAuthorization((issuer, subject) ->
-                    Optional.of(new RegistryAuthorization.Account(true, List.of())));
+                    Optional.of(new RegistryAuthorization.Account(true, List.of())), DevMfaPolicy.from(env));
         }
         @Bean SystemAdministrationService systemAdministrationService() { return mock(SystemAdministrationService.class); }
         @Bean com.myrtletrip.system.routing.SecureParticipantReader participantReader() { return mock(com.myrtletrip.system.routing.SecureParticipantReader.class); }
@@ -87,6 +87,10 @@ class SecureDevRequestBoundaryTest {
         @GetMapping("/api/trips/9/participant-portal") Map<String, String> portal() { return Map.of("result","portal"); }
         @org.springframework.web.bind.annotation.PostMapping("/api/trips/9/participant-portal/publish")
         Map<String,String> publish() { return Map.of("result","published"); }
+        @GetMapping({"/api/trips/9/daily-update","/api/trips/9/daily-update/history",
+                "/api/trips/9/daily-update/history/{id}"}) Map<String,String> daily() { return Map.of("result","daily"); }
+        @org.springframework.web.bind.annotation.PostMapping({"/api/trips/9/daily-update/preview","/api/trips/9/daily-update/send"})
+        Map<String,String> dailyMutation() { return Map.of("result","capture"); }
         @GetMapping("/api/players") Map<String, String> players() { return Map.of("result","players"); }
         @org.springframework.web.bind.annotation.PostMapping("/api/trips")
         Map<String, String> create() { return Map.of("result","created"); }
@@ -111,7 +115,7 @@ class SecureDevRequestBoundaryTest {
                 .apply(springSecurity()).build();
     }
 
-    private static OAuth2AuthenticationToken login(boolean mfa, boolean expired, String registration) {
+    static OAuth2AuthenticationToken login(boolean mfa, boolean expired, String registration) {
         Instant now = Instant.now();
         var claims = mfa ? CognitoMfaTest.verifiedClaims(now.minusSeconds(60)) : CognitoIdentityTest.claims();
         var token = new OidcIdToken("fixture-token", now.minusSeconds(120),
@@ -166,7 +170,7 @@ class SecureDevRequestBoundaryTest {
 
     @Test void communicationsParticipantRegistryUnknownAndLegacyRoutesAreDenied() throws Exception {
         var auth = authentication(login(true,false,"cognito"));
-        for (String path : List.of("/api/trips/9/daily-update","/api/participant/event/unknown","/api/system/groups","/api/e2e/identity","/api/trips/unknown")) {
+        for (String path : List.of("/api/trips/9/daily-update/unknown","/api/participant/event/unknown","/api/system/groups","/api/e2e/identity","/api/trips/unknown")) {
             mvc.perform(get(path).with(auth).header(HEADER,GROUP.toString())).andExpect(status().isForbidden());
         }
         mvc.perform(post("/api/ghin/initialize").with(auth).with(csrf()).header(HEADER,GROUP.toString()))
@@ -208,6 +212,22 @@ class SecureDevRequestBoundaryTest {
                 .andExpect(status().isOk());
         verify(scoped,times(2)).inGroup(any(),eq(GROUP),any());
         verifyNoInteractions(reader);
+    }
+
+    @Test void dailyUpdateIsScopedAndRequiresCsrfForCapture() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        String base="/api/trips/9/daily-update";
+        mvc.perform(get(base)).andExpect(status().isUnauthorized());
+        mvc.perform(get(base).with(auth)).andExpect(status().isBadRequest());
+        mvc.perform(post(base+"/send").with(auth).header(HEADER,GROUP)).andExpect(status().isForbidden());
+        mvc.perform(get(base+"/history/not-a-uuid").with(auth).header(HEADER,GROUP)).andExpect(status().isForbidden());
+        verifyNoInteractions(scoped);
+        mvc.perform(get(base).with(auth).header(HEADER,GROUP)).andExpect(status().isOk());
+        mvc.perform(get(base+"/history").with(auth).header(HEADER,GROUP)).andExpect(status().isOk());
+        mvc.perform(get(base+"/history/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa").with(auth).header(HEADER,GROUP)).andExpect(status().isOk());
+        mvc.perform(post(base+"/preview").with(auth).with(csrf().asHeader()).header(HEADER,GROUP)).andExpect(status().isOk());
+        mvc.perform(post(base+"/send").with(auth).with(csrf().asHeader()).header(HEADER,GROUP)).andExpect(status().isOk());
+        verify(scoped,times(5)).inGroup(any(),eq(GROUP),any());
     }
 
     @Test void crossOriginAdministrativeRequestNeverOpensScope() throws Exception {

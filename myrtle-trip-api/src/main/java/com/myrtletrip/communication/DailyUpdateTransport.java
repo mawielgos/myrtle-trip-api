@@ -1,5 +1,6 @@
 package com.myrtletrip.communication;
 
+import com.myrtletrip.system.security.LocalDevUi;
 import jakarta.mail.Message;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
@@ -24,8 +25,8 @@ class DailyUpdateTransport {
     DailyUpdateTransport(Environment env) { this.env = env; }
 
     String mode() {
-        // Even if live environment variables leak into the E2E process, never deliver.
-        if (env.acceptsProfiles(Profiles.of("e2e", "test"))) return "capture";
+        // Even if live environment variables leak into Secure DEV or E2E, never deliver.
+        if (env.acceptsProfiles(Profiles.of("gem-secure-dev", "e2e", "test"))) return "capture";
         String mode = prop("gem.mail.mode").toLowerCase(Locale.ROOT);
         if ("capture".equals(mode)) return mode;
         if ("smtp".equals(mode) && configured()) return mode;
@@ -35,6 +36,9 @@ class DailyUpdateTransport {
     String sender() { return prop("gem.mail.username"); }
 
     String publicUrl() {
+        if (env.acceptsProfiles(Profiles.of("gem-secure-dev"))) {
+            return LocalDevUi.secureParticipantCaptureUrl(env);
+        }
         String configured = prop("gem.mail.participant-url");
         try {
             URI uri = URI.create(configured);

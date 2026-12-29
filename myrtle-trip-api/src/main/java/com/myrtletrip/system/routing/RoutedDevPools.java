@@ -1,5 +1,6 @@
 package com.myrtletrip.system.routing;
 
+import com.myrtletrip.system.security.DevMfaPolicy;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
@@ -20,6 +21,7 @@ import java.util.UUID;
 public final class RoutedDevPools implements AutoCloseable {
     public static final String REGISTRY_DB = "gem_system_dev";
     public static final String GROUP_DB = "myrtle_trip";
+    public static final String GROUP_SLUG = "myrtle-beach";
     public static final String REGISTRY_USER = "gem_dev_registry_reader";
     public static final String REGISTRY_WRITER = "gem_dev_registry_writer";
     public static final String PARTICIPANT_USER = "gem_dev_myrtle_reader";
@@ -32,7 +34,7 @@ public final class RoutedDevPools implements AutoCloseable {
     private final HikariDataSource participant;
     private final ScopedGroupDataSource scoped;
 
-    public RoutedDevPools(String registryPassword, String groupPassword, String registryWriterPassword, String participantPassword) throws SQLException {
+    public RoutedDevPools(String registryPassword, String groupPassword, String registryWriterPassword, String participantPassword, DevMfaPolicy mfaPolicy) throws SQLException {
         HikariDataSource r = null, g = null, w = null, p = null;
         try {
             require(registryPassword != null && !registryPassword.isBlank()
@@ -64,7 +66,7 @@ public final class RoutedDevPools implements AutoCloseable {
             registryWriter = w;
             group = g;
             scoped = new ScopedGroupDataSource(new GroupDatabaseRouter(registry, REGISTRY_DB,
-                    Map.of(CONNECTION_REF, new GroupDatabaseRouter.GroupPool(GROUP_ID, GROUP_DB, group))));
+                    Map.of(CONNECTION_REF, new GroupDatabaseRouter.GroupPool(GROUP_ID, GROUP_DB, group)), mfaPolicy));
         } catch (SQLException | RuntimeException | Error failure) {
             if (p != null) p.close();
             if (w != null) w.close();
@@ -235,7 +237,7 @@ public final class RoutedDevPools implements AutoCloseable {
                      FROM public.gem_group WHERE group_id='ee3846bb-5b7f-4988-bc87-bb071b728424'::uuid
                      """)) {
             require(rows.next() && GROUP_ID.equals(rows.getObject(1, UUID.class))
-                            && "myrtle-beach".equals(rows.getString(2))
+                            && GROUP_SLUG.equals(rows.getString(2))
                             && java.util.Set.of("PROVISIONING","ACTIVE","SUSPENDED").contains(rows.getString(3))
                             && CONNECTION_REF.equals(rows.getString(4))
                             && GROUP_DB.equals(rows.getString(5)) && !rows.next(),

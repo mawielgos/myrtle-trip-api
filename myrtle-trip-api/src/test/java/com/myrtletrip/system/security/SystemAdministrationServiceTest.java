@@ -43,6 +43,26 @@ class SystemAdministrationServiceTest {
         verify(connection,never()).prepareStatement(anyString());
         verify(connection).rollback();
     }
+    @Test void relaxedLocalPolicyStillRequiresActiveSystemAdminBeforeWrite() throws Exception {
+        var relaxed = new SystemAdministrationService(registry,mapping,DevMfaPolicyTest.relaxed());
+        var result=rows("WHERE identity_issuer=? AND identity_subject=? AND active AND system_admin");
+        when(result.next()).thenReturn(false);
+        assertEquals(403, assertThrows(Failure.class, () -> relaxed.createGroup(new Caller(CALLER.identity(),false),
+                new CreateGroup("new-group","New group"))).status);
+        verify(connection,never()).prepareStatement(startsWith("INSERT"));
+        verify(connection).rollback();
+    }
+
+    @Test void relaxedLocalPolicyAllowsVerifiedAdminIdentityWithoutFakingMfa() throws Exception {
+        var relaxed = new SystemAdministrationService(registry,mapping,DevMfaPolicyTest.relaxed());
+        administrator();
+        // Invalid slug is checked only after active-admin authorization, before any mutation.
+        var failure = assertThrows(Failure.class, () -> relaxed.createGroup(new Caller(CALLER.identity(),false),
+                new CreateGroup("not valid","New group")));
+        assertEquals(400,failure.status);
+        verify(connection,never()).prepareStatement(startsWith("INSERT"));
+    }
+
     @Test void commissionerOrRevokedAdministratorCannotMutate() throws Exception {
         var result=rows("WHERE identity_issuer=? AND identity_subject=? AND active AND system_admin");
         when(result.next()).thenReturn(false);

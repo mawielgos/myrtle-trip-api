@@ -22,11 +22,13 @@ class CognitoDevController {
     private final CognitoDevSettings settings;
     private final RegistryAuthorization authorization;
     private final LocalDevUi ui;
+    private final DevMfaPolicy mfaPolicy;
 
     CognitoDevController(CognitoDevSettings settings, RegistryAuthorization authorization, Environment environment) {
         this.settings = settings;
         this.authorization = authorization;
         this.ui = LocalDevUi.from(environment);
+        this.mfaPolicy = DevMfaPolicy.from(environment);
     }
 
     @GetMapping("/api/auth/session")
@@ -38,7 +40,7 @@ class CognitoDevController {
             var evidence = CognitoMfa.from(principal.getIdToken(), now);
             return ResponseEntity.ok(new SessionView(true, false,
                     identity.issuer(), identity.subject(), identity.verifiedEmail(),
-                    evidence, "Identity verified. Select an authorized group before requesting group data."));
+                    evidence, mfaPolicy.isRequired(), "Identity verified. Select an authorized group before requesting group data."));
         } catch (RuntimeException ex) {
             return unauthorized();
         }
@@ -58,7 +60,7 @@ class CognitoDevController {
             var evidence = CognitoMfa.from(principal.getIdToken(), now);
             var rights = authorization.resolve(identity, evidence);
             return ResponseEntity.ok(new PermissionView(true, false, rights.systemAdministrator(),
-                    evidence, rights.authorizedGroups()));
+                    evidence, mfaPolicy.isRequired(), rights.authorizedGroups()));
         } catch (RegistryAuthorization.Denied denied) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                     "authorized", false, "message", "GEM access denied."));
@@ -96,8 +98,8 @@ class CognitoDevController {
     }
 
     record SessionView(boolean authenticated, boolean gemGroupAccess, String issuer,
-                       String subject, String verifiedEmail, CognitoMfa.Evidence mfaEvidence, String message) {}
+                       String subject, String verifiedEmail, CognitoMfa.Evidence mfaEvidence, boolean mfaRequired, String message) {}
     record PermissionView(boolean authorized, boolean groupScopeOpened, boolean systemAdministrator,
-                          CognitoMfa.Evidence mfaEvidence,
+                          CognitoMfa.Evidence mfaEvidence, boolean mfaRequired,
                           java.util.List<RegistryAuthorization.GroupOption> authorizedGroups) {}
 }

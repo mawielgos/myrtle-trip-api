@@ -13,13 +13,16 @@ import java.sql.SQLException;
 @Configuration(proxyBeanMethods = false)
 @Profile("gem-secure-dev")
 class RoutedDevConfiguration {
+    @Bean
+    DevMfaPolicy devMfaPolicy(Environment env) { return DevMfaPolicy.from(env); }
+
     @Bean(destroyMethod = "close")
-    RoutedDevPools routedDevPools(Environment env) throws SQLException {
+    RoutedDevPools routedDevPools(Environment env, DevMfaPolicy mfaPolicy) throws SQLException {
         RuntimeModeGuard.requireSafe(env);
         return new RoutedDevPools(env.getProperty("GEM_ROUTED_REGISTRY_PASSWORD"),
                 env.getProperty("GEM_ROUTED_GROUP_PASSWORD"),
                 env.getProperty("GEM_ROUTED_REGISTRY_WRITER_PASSWORD"),
-                env.getProperty("GEM_ROUTED_PARTICIPANT_PASSWORD"));
+                env.getProperty("GEM_ROUTED_PARTICIPANT_PASSWORD"), mfaPolicy);
     }
 
     @Bean
@@ -40,12 +43,12 @@ class RoutedDevConfiguration {
     }
 
     @Bean
-    SystemAdministrationService systemAdministrationService(RoutedDevPools pools) {
-        return new SystemAdministrationService(pools.registryWriter(),pools::configuredGroup);
+    SystemAdministrationService systemAdministrationService(RoutedDevPools pools, DevMfaPolicy mfaPolicy) {
+        return new SystemAdministrationService(pools.registryWriter(),pools::configuredGroup,mfaPolicy);
     }
 
     @Bean
-    RegistryAuthorization registryAuthorization(RoutedDevPools pools) {
-        return new RegistryAuthorization(new DevRegistryLookup(pools.registry()));
+    RegistryAuthorization registryAuthorization(RoutedDevPools pools, DevMfaPolicy mfaPolicy) {
+        return new RegistryAuthorization(new DevRegistryLookup(pools.registry()),mfaPolicy);
     }
 }
