@@ -227,7 +227,7 @@ public final class RoutingIsolationCheck {
         System.out.println("suspended/disabled/revoked access, missing/mismatched mappings and database identity.");
         System.out.println("MULTIGROUP-2B VERIFIED: V011 identity and scoped Spring JPA/JDBC transactions.");
         System.out.println("MULTIGROUP-3C-1 VERIFIED: MFA-aware group authorization and explicit authenticated request scope.");
-        System.out.println("Synthetic registry V001 and both group schemas V011 retained.");
+        System.out.println("Synthetic registry V002 and both group schemas V011 retained.");
         System.out.println("No ordinary application, DEV, PROD, existing E2E database or DEV registry was accessed.");
     }
 
@@ -265,7 +265,7 @@ public final class RoutingIsolationCheck {
                 .table(system ? "flyway_system_schema_history" : "flyway_schema_history")
                 .defaultSchema("public").schemas("public")
                 .baselineOnMigrate(false).validateOnMigrate(true).cleanDisabled(true).outOfOrder(false)
-                .target(system ? "001" : "011").load();
+                .target(system ? "002" : "011").load();
         if (!system && flyway.info().current() != null &&
                 MigrationVersion.fromVersion("010").equals(flyway.info().current().getVersion())) {
             prepareLegacyMarker(target, groupId, label);
@@ -273,7 +273,7 @@ public final class RoutingIsolationCheck {
         flyway.migrate();
         flyway.validate();
         require(flyway.info().current() != null &&
-                MigrationVersion.fromVersion(system ? "001" : "011").equals(flyway.info().current().getVersion()),
+                MigrationVersion.fromVersion(system ? "002" : "011").equals(flyway.info().current().getVersion()),
                 "Unexpected routing test Flyway version.");
         System.out.println(target.database() + ": Flyway " + flyway.info().current().getVersion());
     }

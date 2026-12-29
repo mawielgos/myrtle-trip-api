@@ -85,9 +85,11 @@ class CognitoDevSecurity {
         RuntimeModeGuard.requireSafe(environment);
         // This exact matcher is shared by the authorization rules and scope filter.
         RequestMatcher groupRoute = GroupAdministrativeRoutes::matches;
+        RequestMatcher systemRoute = SystemAdministrativeRoutes::matches;
         var groupFilter = new GroupRequestScopeFilter(scope, () -> currentIdentity(settings));
         Filter routed = (request, response, chain) -> {
-            if (request instanceof HttpServletRequest httpRequest && groupRoute.matches(httpRequest)) {
+            if (request instanceof HttpServletRequest httpRequest &&
+                    (groupRoute.matches(httpRequest) || systemRoute.matches(httpRequest))) {
                 // Existing offline controllers may advertise CORS. Secure DEV
                 // authorizes only same-origin browser requests; no cross-origin
                 // credentialed access or fallback to an unscoped controller.
@@ -98,7 +100,20 @@ class CognitoDevSecurity {
                     denied.setStatus(HttpServletResponse.SC_FORBIDDEN);
                     return;
                 }
-                groupFilter.doFilter(request, response, chain);
+                if (systemRoute.matches(httpRequest)) {
+                    var result = (HttpServletResponse) response;
+                    result.setHeader("Cache-Control", "no-store");
+                    // A control-plane request must be unscoped; cannot inherit a
+                    // caller's group header or enter the group datasource.
+                    if (httpRequest.getHeader(GroupRequestScope.GROUP_HEADER) != null
+                            || httpRequest.getDispatcherType() != jakarta.servlet.DispatcherType.REQUEST) {
+                        result.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                        return;
+                    }
+                    chain.doFilter(request,response);
+                } else {
+                    groupFilter.doFilter(request, response, chain);
+                }
             } else {
                 chain.doFilter(request, response);
             }
@@ -113,7 +128,7 @@ class CognitoDevSecurity {
                                 "/secure", "/secure/", "/secure/assets/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/session", "/api/auth/permissions",
                                 "/api/auth/csrf").authenticated()
-                        .requestMatchers(groupRoute).authenticated()
+                        .requestMatchers(groupRoute, systemRoute).authenticated()
                         .anyRequest().denyAll())
                 .requestCache(cache -> cache.disable())
                 .addFilterAfter(routed, AuthorizationFilter.class)

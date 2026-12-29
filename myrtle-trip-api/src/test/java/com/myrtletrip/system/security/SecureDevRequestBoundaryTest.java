@@ -39,7 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real HTTP security chain and group selection; only datasource/registry are mocked. */
 @SpringJUnitWebConfig(classes = {SecureDevRequestBoundaryTest.Fixture.class,
         CognitoDevSecurity.class, CognitoDevController.class,
-        SecureDevUiController.class, SecureDevUiAssets.class})
+        SecureDevUiController.class, SecureDevUiAssets.class, SystemAdministrationController.class})
 @ActiveProfiles("gem-secure-dev")
 @TestPropertySource(properties = {
         "server.address=127.0.0.1", "server.port=8082", "server.forward-headers-strategy=none",
@@ -69,6 +69,7 @@ class SecureDevRequestBoundaryTest {
             return new RegistryAuthorization((issuer, subject) ->
                     Optional.of(new RegistryAuthorization.Account(true, List.of())));
         }
+        @Bean SystemAdministrationService systemAdministrationService() { return mock(SystemAdministrationService.class); }
         @Bean Trips fixtureTrips() { return new Trips(); }
     }
 
@@ -82,10 +83,11 @@ class SecureDevRequestBoundaryTest {
 
     @Autowired WebApplicationContext context;
     @Autowired ScopedGroupDataSource scoped;
+    @Autowired SystemAdministrationService system;
     MockMvc mvc;
 
     @BeforeEach void setup() throws Exception {
-        reset(scoped);
+        reset(scoped,system);
         when(scoped.inGroup(any(), any(), any())).thenAnswer(call ->
                 ((ScopedGroupDataSource.ScopedWork<?>)call.getArgument(2)).execute());
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
@@ -243,6 +245,53 @@ class SecureDevRequestBoundaryTest {
         mvc.perform(get("/signed-out")).andExpect(status().isSeeOther())
                 .andExpect(redirectedUrl("/secure/"));
         mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())).andExpect(status().isUnauthorized());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void systemOverviewRequiresVerifiedMfaAndNeverOpensGroupScope() throws Exception {
+        mvc.perform(get("/api/system/overview")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/system/overview").with(authentication(login(false,false,"cognito"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/system/overview").with(authentication(login(true,true,"cognito"))))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(system,scoped);
+        var overview = new SystemAdministrationService.Overview(GROUP,List.of(),List.of(),List.of(),List.of());
+        when(system.overview(any())).thenReturn(overview);
+        var auth = authentication(login(true,false,"cognito"));
+        mvc.perform(get("/api/system/overview").with(auth).header(HEADER,GROUP.toString()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/system/overview").with(auth).header("Origin","http://localhost:5173"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(system,scoped);
+        mvc.perform(get("/api/system/overview").with(auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groups").isEmpty());
+        verify(system).overview(argThat(caller -> caller.mfaVerified() &&
+                caller.identity().subject().equals("fixture-subject")));
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void systemMutationRequiresCsrfAndDoesNotAcceptAGroupHeader() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        String body = "{\"slug\":\"new-group\",\"displayName\":\"New group\"}";
+        mvc.perform(post("/api/system/groups").with(auth).contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/system/groups").with(auth).with(csrf().asHeader()).header(HEADER,GROUP.toString())
+                .contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        verifyNoInteractions(system,scoped);
+        when(system.createGroup(any(),any())).thenReturn(new SystemAdministrationService.Result("Created"));
+        mvc.perform(post("/api/system/groups").with(auth).with(csrf().asHeader()).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.message").value("Created"));
+        verify(system).createGroup(any(),eq(new SystemAdministrationService.CreateGroup("new-group","New group")));
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void invitationAccessRequestUsesAuthenticatedIdentityWithoutGrantingRole() throws Exception {
+        when(system.requestAccess(any(),any())).thenReturn(new SystemAdministrationService.Result("Pending"));
+        mvc.perform(post("/api/system/access-request").with(authentication(login(false,false,"cognito")))
+                .with(csrf().asHeader()).contentType("application/json").content("{\"displayName\":\"New golfer\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.message").value("Pending"));
+        verify(system).requestAccess(argThat(caller -> !caller.mfaVerified() &&
+                caller.identity().subject().equals("fixture-subject")),eq(new SystemAdministrationService.RequestAccess("New golfer")));
         verifyNoInteractions(scoped);
     }
 }

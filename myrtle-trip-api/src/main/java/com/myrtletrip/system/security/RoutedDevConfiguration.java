@@ -17,7 +17,8 @@ class RoutedDevConfiguration {
     RoutedDevPools routedDevPools(Environment env) throws SQLException {
         RuntimeModeGuard.requireSafe(env);
         return new RoutedDevPools(env.getProperty("GEM_ROUTED_REGISTRY_PASSWORD"),
-                env.getProperty("GEM_ROUTED_GROUP_PASSWORD"));
+                env.getProperty("GEM_ROUTED_GROUP_PASSWORD"),
+                env.getProperty("GEM_ROUTED_REGISTRY_WRITER_PASSWORD"));
     }
 
     // The only DataSource bean. Both Boot JPA and JdbcTemplate use this.
@@ -30,6 +31,11 @@ class RoutedDevConfiguration {
     @Bean
     GroupRequestScope groupRequestScope(ScopedGroupDataSource dataSource) {
         return new GroupRequestScope(dataSource);
+    }
+
+    @Bean
+    SystemAdministrationService systemAdministrationService(RoutedDevPools pools) {
+        return new SystemAdministrationService(pools.registryWriter(),pools::configuredGroup);
     }
 
     @Bean
