@@ -19,11 +19,41 @@
 
 	<properties>
 		<java.version>21</java.version>
+		<aws.sdk.version>2.61.7</aws.sdk.version>
 		<!-- Keep normal packaging/startup explicit; the registry bootstrap is a separate CLI. -->
 		<gem.main.class>com.myrtletrip.MyrtleTripApiApplication</gem.main.class>
 	</properties>
 
+	<dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws.sdk.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
 	<dependencies>
+        <!-- Restricted DEV Cognito invitations. No credentials are stored by GEM. -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>cognitoidentityprovider</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sts</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sso</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>ssooidc</artifactId>
+        </dependency>
 
 		<!-- Core Spring Boot -->
 		<dependency>

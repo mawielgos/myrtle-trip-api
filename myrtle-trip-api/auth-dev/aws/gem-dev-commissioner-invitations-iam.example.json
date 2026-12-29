@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InviteCommissionersOnlyInGemDevPool",
+      "Effect": "Allow",
+      "Action": [
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminGetUser"
+      ],
+      "Resource": "arn:aws:cognito-idp:REPLACE_REGION:REPLACE_ACCOUNT_ID:userpool/REPLACE_DEV_USER_POOL_ID"
+    }
+  ]
+}

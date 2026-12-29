@@ -15,16 +15,22 @@ import java.util.*;
 final class SystemAdministrationService {
     record Caller(CognitoIdentity identity, boolean mfaVerified) {}
     record Group(UUID groupId, String slug, String displayName, String status, boolean databaseReady, String updatedAt) {}
+    enum InvitationStatus { NOT_APPLICABLE, AWAITING_FIRST_SIGN_IN, ACCEPTED }
     record User(UUID userId, String displayName, String email, boolean active, boolean systemAdmin,
-                List<UUID> groupIds, String updatedAt) {}
+                List<UUID> groupIds, String updatedAt, InvitationStatus invitationStatus) {}
     record AccessRequest(UUID requestId, String displayName, String verifiedEmail, String status, String requestedAt) {}
     record Audit(String actor, String action, String summary, String occurredAt) {}
     record Overview(UUID currentUserId, List<Group> groups, List<User> users,
-                    List<AccessRequest> requests, List<Audit> recentActivity, int availableDatabases) {
+                    List<AccessRequest> requests, List<Audit> recentActivity, int availableDatabases, boolean invitationsEnabled) {
         Overview(UUID currentUserId, List<Group> groups, List<User> users, List<AccessRequest> requests, List<Audit> recentActivity) {
-            this(currentUserId, groups, users, requests, recentActivity, 0);
+            this(currentUserId, groups, users, requests, recentActivity, 0, false);
+        }
+        Overview(UUID currentUserId, List<Group> groups, List<User> users, List<AccessRequest> requests,
+                 List<Audit> recentActivity, int availableDatabases) {
+            this(currentUserId, groups, users, requests, recentActivity, availableDatabases, false);
         }
     }
+    record InviteCommissioner(String displayName, String email, List<UUID> groupIds) {}
     record CreateGroup(String slug, String displayName) {}
     record EditGroup(String displayName, String updatedAt) {}
     record GroupStatus(String status, String updatedAt) {}
@@ -47,6 +53,7 @@ final class SystemAdministrationService {
     private final DevMfaPolicy mfaPolicy;
     private final List<DevGroupSlot> slots;
     private final Predicate<DevGroupSlot> empty;
+    private final CommissionerInvitationGateway invitations;
 
     SystemAdministrationService(DataSource registry, DatabaseMapping mapping) {
         this(registry, mapping, DevMfaPolicy.required());
@@ -58,6 +65,13 @@ final class SystemAdministrationService {
 
     SystemAdministrationService(DataSource registry, DatabaseMapping mapping, DevMfaPolicy mfaPolicy,
                                 List<DevGroupSlot> slots, Predicate<DevGroupSlot> empty) {
+        this(registry,mapping,mfaPolicy,slots,empty,CommissionerInvitationGateway.disabled());
+    }
+
+    SystemAdministrationService(DataSource registry, DatabaseMapping mapping, DevMfaPolicy mfaPolicy,
+                                List<DevGroupSlot> slots, Predicate<DevGroupSlot> empty,
+                                CommissionerInvitationGateway invitations) {
+        this.invitations = Objects.requireNonNull(invitations);
         this.slots = List.copyOf(slots);
         this.empty = Objects.requireNonNull(empty);
         this.registry = Objects.requireNonNull(registry);
@@ -79,10 +93,12 @@ final class SystemAdministrationService {
                 return true;
             });
             List<User> users = query(c, """
-                    SELECT admin_user_id,display_name,email,active,system_admin,updated_at
-                    FROM public.gem_admin_user ORDER BY display_name,admin_user_id
+                    SELECT u.admin_user_id,u.display_name,u.email,u.active,u.system_admin,u.updated_at,
+                    """ + INVITATION_STATUS_SQL + """
+                    FROM public.gem_admin_user u ORDER BY u.display_name,u.admin_user_id
                     """, r -> new User(id(r,1),r.getString(2),r.getString(3),r.getBoolean(4),r.getBoolean(5),
-                    List.copyOf(assignments.getOrDefault(id(r,1),List.of())),stamp(r,6)));
+                    List.copyOf(assignments.getOrDefault(id(r,1),List.of())),stamp(r,6),
+                    InvitationStatus.valueOf(r.getString(7))));
             List<AccessRequest> requests = query(c, """
                     SELECT request_id,display_name,verified_email,status,requested_at
                     FROM public.gem_admin_access_request WHERE status<>'APPROVED' ORDER BY requested_at DESC
@@ -92,8 +108,120 @@ final class SystemAdministrationService {
                     FROM public.gem_system_audit a JOIN public.gem_admin_user u ON u.admin_user_id=a.actor_id
                     ORDER BY a.occurred_at DESC,a.audit_id DESC LIMIT 50
                     """, r -> new Audit(r.getString(1),r.getString(2),r.getString(3),stamp(r,4)));
-            return new Overview(actor,groups,users,requests,audit,available(c).size());
+            return new Overview(actor,groups,users,requests,audit,available(c).size(),invitations.enabled());
         });
+    }
+
+    Result inviteCommissioner(Caller caller, InviteCommissioner input) {
+        UUID user = transaction(c -> {
+            UUID actor = requireAdmin(c, caller);
+            requireInvitations();
+            if (input == null) throw bad("Commissioner details are required.");
+            String displayName = name(input.displayName());
+            String email = invitationEmail(input.email());
+            Set<UUID> groups = validateGroups(c,input.groupIds());
+            if (groups.isEmpty()) throw bad("Select at least one Commissioner assignment.");
+            if (scalar(c,"SELECT count(*) FROM public.gem_admin_user WHERE lower(email)=?",email) != 0)
+                throw conflict("An administrator with this email already exists. Edit the existing account.");
+            // Prevent invitations from bypassing a pending/rejected access decision.
+            if (scalar(c,"SELECT count(*) FROM public.gem_admin_access_request WHERE lower(verified_email)=? AND status<>'APPROVED'",email) != 0)
+                throw conflict("An access request exists for this email. Review it first.");
+            // Create a fresh provider identity WITHOUT sending an invitation. If
+            // the registry transaction fails, it remains unassigned and inaccessible.
+            String issuer = invitations.issuer();
+            String subject = invitations.create(email);
+            UUID id = UUID.randomUUID();
+            execute(c,"""
+                    INSERT INTO public.gem_admin_user(admin_user_id,identity_issuer,identity_subject,display_name,email,system_admin)
+                    VALUES (?,?,?,?,?,false)
+                    """,id,issuer,subject,displayName,email);
+            replaceAssignments(c,actor,id,displayName,groups);
+            audit(c,actor,"COMMISSIONER_INVITED",id,displayName+": account created with "+groups.size()+" Commissioner assignment(s)");
+            return id;
+        });
+        // Provider delivery is deliberately AFTER the committed role assignment.
+        // A later failure cannot recreate or duplicate the identity. Resend from
+        // the existing record; never automatically bind a pre-existing provider account.
+        try {
+            resendInvitation(caller,user);
+            return new Result("Commissioner created. Cognito accepted the invitation email request.");
+        } catch (Failure failure) {
+            if (failure.status == 401 || failure.status == 403) throw failure;
+            return new Result("Commissioner created, but invitation delivery was not confirmed. Review the account and use Resend initial invitation.");
+        }
+    }
+
+    Result resendInvitation(Caller caller, UUID user) {
+        return transaction(c -> {
+            UUID actor = requireAdmin(c,caller);
+            requireInvitations();
+            if (actor.equals(user)) throw conflict("You cannot resend your own initial invitation.");
+            var account = one(query(c,"""
+                    SELECT identity_issuer,identity_subject,email,display_name,active,system_admin,
+                    """ + INVITATION_STATUS_SQL + """
+                    FROM public.gem_admin_user u WHERE admin_user_id=?
+                    """,r -> new InvitationAccount(r.getString(1),r.getString(2),r.getString(3),
+                    r.getString(4),r.getBoolean(5),r.getBoolean(6),InvitationStatus.valueOf(r.getString(7))),user),"Administrator not found.");
+            if (!account.active() || account.admin() || account.email()==null ||
+                    !invitations.issuer().equals(account.issuer()) ||
+                    scalar(c,"SELECT count(*) FROM public.gem_group_commissioner WHERE admin_user_id=?",user)==0)
+                throw conflict("Only an active Commissioner with a group assignment can receive an initial invitation.");
+            if (account.invitationStatus() != InvitationStatus.AWAITING_FIRST_SIGN_IN)
+                throw conflict("Only a GEM invitation awaiting first sign-in can be resent.");
+            invitations.send(account.subject(),account.email());
+            audit(c,actor,"INVITATION_REQUESTED",user,account.name()+": Cognito accepted initial invitation email request");
+            return new Result("Cognito accepted the invitation email request.");
+        });
+    }
+
+    // Durable invitation lifecycle is separate from account activity and assignments.
+    // Derive from the complete append-only audit, never just the latest 50 entries.
+    private static final String INVITATION_STATUS_SQL = """
+            CASE WHEN EXISTS (SELECT 1 FROM public.gem_system_audit a
+                 WHERE a.target_id=u.admin_user_id AND a.action='INVITATION_ACCEPTED') THEN 'ACCEPTED'
+                 WHEN EXISTS (SELECT 1 FROM public.gem_system_audit a
+                 WHERE a.target_id=u.admin_user_id AND a.action='COMMISSIONER_INVITED') THEN 'AWAITING_FIRST_SIGN_IN'
+                 ELSE 'NOT_APPLICABLE' END
+            """;
+
+    private record InvitationAccount(String issuer,String subject,String email,String name,boolean active,boolean admin,
+                                     InvitationStatus invitationStatus) {}
+
+    /**
+     * Called only after successful authenticated permissions resolution. The
+     * immutable token identity, rather than email or client input, identifies
+     * the invited account. Use the same transaction lock as resend, and never
+     * update roles, activity, assignments or the account's optimistic version.
+     */
+    void recordInvitationAcceptance(CognitoIdentity identity) {
+        if (identity == null) return;
+        transaction(c -> {
+            var pending = query(c, """
+                    SELECT u.admin_user_id,u.display_name FROM public.gem_admin_user u
+                    WHERE u.identity_issuer=? AND u.identity_subject=? AND u.active
+                      AND (""" + INVITATION_STATUS_SQL + """
+                    )='AWAITING_FIRST_SIGN_IN'
+                    """,r -> new AcceptedIdentity(id(r,1),r.getString(2)),identity.issuer(),identity.subject());
+            for (var account : pending)
+                audit(c,account.id(),"INVITATION_ACCEPTED",account.id(),account.name()+": first authenticated GEM access recorded");
+            return null;
+        });
+    }
+
+    private record AcceptedIdentity(UUID id,String name) {}
+
+    private void requireInvitations() {
+        if (!invitations.enabled()) throw conflict("DEV invitations are not configured.");
+    }
+
+    static String invitationEmail(String input) {
+        String email = input == null ? "" : input.strip().toLowerCase(Locale.ROOT);
+        // Match the supported DEV email-as-username pool; prohibit control
+        // characters, whitespace, Unicode confusables and implausible addresses.
+        if (email.length()>128 || !email.matches("[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
+                || email.indexOf('@')>64 || email.startsWith(".") || email.contains("..") || email.contains(".@"))
+            throw bad("Enter a valid email address of at most 128 characters.");
+        return email;
     }
 
     Result createGroup(Caller caller, CreateGroup input) {

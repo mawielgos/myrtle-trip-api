@@ -1,6 +1,9 @@
 package com.myrtletrip.system.security;
 
 import org.springframework.http.HttpStatus;
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
 import java.net.URI;
 import org.springframework.context.annotation.Profile;
@@ -19,14 +22,19 @@ import java.util.Map;
 @RestController
 @Profile("gem-secure-dev")
 class CognitoDevController {
+    private static final Logger LOG = LoggerFactory.getLogger(CognitoDevController.class);
+    private static final String INVITATION_CHECKED = CognitoDevController.class.getName() + ".invitationChecked";
     private final CognitoDevSettings settings;
     private final RegistryAuthorization authorization;
+    private final SystemAdministrationService system;
     private final LocalDevUi ui;
     private final DevMfaPolicy mfaPolicy;
 
-    CognitoDevController(CognitoDevSettings settings, RegistryAuthorization authorization, Environment environment) {
+    CognitoDevController(CognitoDevSettings settings, RegistryAuthorization authorization, Environment environment,
+                         SystemAdministrationService system) {
         this.settings = settings;
         this.authorization = authorization;
+        this.system = system;
         this.ui = LocalDevUi.from(environment);
         this.mfaPolicy = DevMfaPolicy.from(environment);
     }
@@ -47,7 +55,7 @@ class CognitoDevController {
     }
 
     @GetMapping("/api/auth/permissions")
-    ResponseEntity<?> permissions(@AuthenticationPrincipal OidcUser principal) {
+    ResponseEntity<?> permissions(@AuthenticationPrincipal OidcUser principal, HttpServletRequest request) {
         if (principal == null) return unauthorized();
         final CognitoIdentity identity;
         Instant now = Instant.now();
@@ -59,6 +67,7 @@ class CognitoDevController {
         try {
             var evidence = CognitoMfa.from(principal.getIdToken(), now);
             var rights = authorization.resolve(identity, evidence);
+            recordInvitationAcceptance(identity, request);
             return ResponseEntity.ok(new PermissionView(true, false, rights.systemAdministrator(),
                     evidence, mfaPolicy.isRequired(), rights.authorizedGroups()));
         } catch (RegistryAuthorization.Denied denied) {
@@ -67,6 +76,22 @@ class CognitoDevController {
         } catch (RegistryAuthorization.Unavailable unavailable) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
                     "authorized", false, "message", "GEM authorization unavailable."));
+        }
+    }
+
+    private void recordInvitationAcceptance(CognitoIdentity identity, HttpServletRequest request) {
+        // This is an audit-only side effect, not an authorization cache. Recheck
+        // rights on every request; only the successful audit check is session-local.
+        var session = request.getSession(false);
+        String key = identity.issuer() + "|" + identity.subject();
+        if (session != null && key.equals(session.getAttribute(INVITATION_CHECKED))) return;
+        try {
+            system.recordInvitationAcceptance(identity);
+            if (session != null) session.setAttribute(INVITATION_CHECKED, key);
+        } catch (SystemAdministrationService.Failure unavailable) {
+            // Do not deny otherwise authorized access because an audit check
+            // failed. Retry on the next permissions request or new session.
+            LOG.warn("GEM invitation acceptance audit could not be recorded.");
         }
     }
 

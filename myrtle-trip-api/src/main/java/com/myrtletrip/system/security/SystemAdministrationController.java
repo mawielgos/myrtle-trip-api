@@ -40,6 +40,12 @@ class SystemAdministrationController {
     @GetMapping("/overview") ResponseEntity<Overview> overview() {
         return ok(service.overview(admin()));
     }
+    @PostMapping("/invitations") ResponseEntity<Result> invite(@RequestBody InviteCommissioner input) {
+        return ok(service.inviteCommissioner(admin(),input));
+    }
+    @PostMapping("/users/{id}/resend-invitation") ResponseEntity<Result> resend(@PathVariable UUID id) {
+        return ok(service.resendInvitation(admin(),id));
+    }
     @PostMapping("/groups") ResponseEntity<Result> create(@RequestBody CreateGroup input) {
         return ok(service.createGroup(admin(),input));
     }

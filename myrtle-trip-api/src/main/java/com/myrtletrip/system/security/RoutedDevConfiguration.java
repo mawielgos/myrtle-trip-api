@@ -44,10 +44,16 @@ class RoutedDevConfiguration {
         return new GroupRequestScope(dataSource);
     }
 
+    @Bean(destroyMethod = "close")
+    CommissionerInvitationGateway commissionerInvitationGateway(Environment environment, CognitoDevSettings settings) {
+        return CognitoDevInvitationGateway.from(environment, settings);
+    }
+
     @Bean
-    SystemAdministrationService systemAdministrationService(RoutedDevPools pools, DevMfaPolicy mfaPolicy) {
+    SystemAdministrationService systemAdministrationService(RoutedDevPools pools, DevMfaPolicy mfaPolicy,
+                                                              CommissionerInvitationGateway invitations) {
         return new SystemAdministrationService(pools.registryWriter(),pools::configuredGroup,mfaPolicy,
-                pools.slots(),pools::emptySlot);
+                pools.slots(),pools::emptySlot,invitations);
     }
 
     @Bean

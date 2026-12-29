@@ -273,6 +273,35 @@ class SecureDevRequestBoundaryTest {
         verifyNoInteractions(scoped);
     }
 
+    @Test void invitationAcceptanceRequiresAuthorizedIdentityAndRunsOncePerSession() throws Exception {
+        var session = new MockHttpSession();
+        mvc.perform(get("/api/auth/permissions")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/permissions").with(authentication(login(true,true,"cognito"))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/permissions").with(authentication(login(false,false,"cognito"))))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(system);
+        var auth = login(true,false,"cognito");
+        var principal = (org.springframework.security.oauth2.core.oidc.user.OidcUser)auth.getPrincipal();
+        var expected = CognitoIdentity.from(principal.getIdToken(), CognitoDevSettingsTest.settings(), Instant.now());
+        mvc.perform(get("/api/auth/permissions").session(session).with(authentication(auth))).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/permissions").session(session).with(authentication(auth))).andExpect(status().isOk());
+        verify(system,times(1)).recordInvitationAcceptance(expected);
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void invitationAuditFailureDoesNotDenyAuthorizedAccessAndCanRetry() throws Exception {
+        var session = new MockHttpSession();
+        var auth = login(true,false,"cognito");
+        doThrow(new SystemAdministrationService.Failure(503,"Registry writer unavailable"))
+                .doNothing().when(system).recordInvitationAcceptance(any());
+        mvc.perform(get("/api/auth/permissions").session(session).with(authentication(auth))).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/permissions").session(session).with(authentication(auth))).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/permissions").session(session).with(authentication(auth))).andExpect(status().isOk());
+        verify(system,times(2)).recordInvitationAcceptance(any());
+        verifyNoInteractions(scoped);
+    }
+
     @Test void publicSecureShellDoesNotOpenGroupScope() throws Exception {
         mvc.perform(get("/api/runtime").param("mode","offline")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.mode").value("secure"))
@@ -351,6 +380,29 @@ class SecureDevRequestBoundaryTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.groups").isEmpty());
         verify(system).overview(argThat(caller -> caller.mfaVerified() &&
                 caller.identity().subject().equals("fixture-subject")));
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void invitationEndpointsRequireMfaCsrfAndUnscopedSession() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        var withoutMfa = authentication(login(false,false,"cognito"));
+        String invite = "/api/system/invitations";
+        String resend = "/api/system/users/"+GROUP+"/resend-invitation";
+        String body = "{\"displayName\":\"New Commissioner\",\"email\":\"test@example.invalid\",\"groupIds\":[\""+GROUP+"\"]}";
+        for (String path : List.of(invite,resend)) {
+            mvc.perform(post(path).with(csrf().asHeader()).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+            mvc.perform(post(path).with(auth).contentType("application/json").content(body)).andExpect(status().isForbidden());
+            mvc.perform(post(path).with(withoutMfa).with(csrf().asHeader()).contentType("application/json").content(body)).andExpect(status().isForbidden());
+            mvc.perform(post(path).with(auth).with(csrf().asHeader()).header(HEADER,GROUP).contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(system,scoped);
+        when(system.inviteCommissioner(any(),any())).thenReturn(new SystemAdministrationService.Result("Invited"));
+        when(system.resendInvitation(any(),eq(GROUP))).thenReturn(new SystemAdministrationService.Result("Sent"));
+        mvc.perform(post(invite).with(auth).with(csrf().asHeader()).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"));
+        mvc.perform(post(resend).with(auth).with(csrf().asHeader())).andExpect(status().isOk());
+        verify(system).inviteCommissioner(any(),eq(new SystemAdministrationService.InviteCommissioner("New Commissioner","test@example.invalid",List.of(GROUP))));
+        verify(system).resendInvitation(any(),eq(GROUP));
         verifyNoInteractions(scoped);
     }
 
