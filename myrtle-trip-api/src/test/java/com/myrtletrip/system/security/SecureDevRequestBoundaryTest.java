@@ -1,0 +1,160 @@
+package com.myrtletrip.system.security;
+
+import com.myrtletrip.system.routing.GroupDatabaseRouter;
+import com.myrtletrip.system.routing.GroupRequestScope;
+import com.myrtletrip.system.routing.ScopedGroupDataSource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** Real HTTP security chain and group selection; only datasource/registry are mocked. */
+@SpringJUnitWebConfig(classes = {SecureDevRequestBoundaryTest.Fixture.class,
+        CognitoDevSecurity.class, CognitoDevController.class})
+@ActiveProfiles("gem-secure-dev")
+@TestPropertySource(properties = {
+        "server.address=127.0.0.1", "server.port=8082", "server.forward-headers-strategy=none",
+        "spring.datasource.url=jdbc:gem:scope-required", "spring.datasource.username=disabled",
+        "spring.datasource.password=disabled", "spring.flyway.enabled=false", "spring.sql.init.mode=never",
+        "spring.jpa.hibernate.ddl-auto=none", "spring.jpa.open-in-view=false",
+        "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
+        "spring.jpa.properties.hibernate.cache.use_second_level_cache=false",
+        "spring.jpa.properties.hibernate.cache.use_query_cache=false",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
+        "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect", "spring.jpa.database=postgresql",
+        "gem.mail.mode=capture",
+        "GEM_COGNITO_REGION=us-east-2", "GEM_COGNITO_USER_POOL_ID=us-east-2_DevFixture",
+        "GEM_COGNITO_CLIENT_ID=gemdevclient123456", "GEM_COGNITO_CLIENT_SECRET=fixture-secret-never-log-1234",
+        "GEM_COGNITO_DOMAIN_PREFIX=gem-dev-123456789012-us-east-2"
+})
+class SecureDevRequestBoundaryTest {
+    static final UUID GROUP = UUID.fromString("aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa");
+    static final String HEADER = GroupRequestScope.GROUP_HEADER;
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableWebMvc
+    static class Fixture {
+        @Bean ScopedGroupDataSource scoped() { return mock(ScopedGroupDataSource.class); }
+        @Bean GroupRequestScope groupRequestScope(ScopedGroupDataSource scoped) { return new GroupRequestScope(scoped); }
+        @Bean RegistryAuthorization authorization() {
+            return new RegistryAuthorization((issuer, subject) ->
+                    Optional.of(new RegistryAuthorization.Account(true, List.of())));
+        }
+        @Bean Trips fixtureTrips() { return new Trips(); }
+    }
+
+    @RestController
+    static class Trips {
+        @GetMapping("/api/trips") Map<String, String> trips() { return Map.of("result","fixture"); }
+    }
+
+    @Autowired WebApplicationContext context;
+    @Autowired ScopedGroupDataSource scoped;
+    MockMvc mvc;
+
+    @BeforeEach void setup() throws Exception {
+        reset(scoped);
+        when(scoped.inGroup(any(), any(), any())).thenAnswer(call ->
+                ((ScopedGroupDataSource.ScopedWork<?>)call.getArgument(2)).execute());
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+    }
+
+    private static OAuth2AuthenticationToken login(boolean mfa, boolean expired, String registration) {
+        Instant now = Instant.now();
+        var claims = mfa ? CognitoMfaTest.verifiedClaims(now.minusSeconds(60)) : CognitoIdentityTest.claims();
+        var token = new OidcIdToken("fixture-token", now.minusSeconds(120),
+                expired ? now.minusSeconds(1) : now.plusSeconds(600), claims);
+        var user = new DefaultOidcUser(List.of(new SimpleGrantedAuthority("OIDC_USER")), token, "sub");
+        return new OAuth2AuthenticationToken(user, user.getAuthorities(), registration);
+    }
+
+    @Test void anonymousCannotRouteEvenWithGroupHeader() throws Exception {
+        mvc.perform(get("/api/trips").header(HEADER, GROUP)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void missingOrDuplicateGroupIsRejectedBeforeRouting() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        mvc.perform(get("/api/trips").with(auth)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/trips").with(auth).header(HEADER,GROUP.toString(),GROUP.toString()))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void requestScopeReceivesVerifiedIdentityAndMfaEvidence() throws Exception {
+        mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())
+                .with(authentication(login(true,false,"cognito"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result").value("fixture"));
+        verify(scoped).inGroup(argThat(identity -> identity.systemAdminMfaVerified()
+                && identity.issuer().equals(CognitoDevSettingsTest.settings().issuer())
+                && identity.subject().equals("fixture-subject")),eq(GROUP),any());
+    }
+
+    @Test void mfaIsNotInferredFromHeadersOrGroupSelection() throws Exception {
+        mvc.perform(get("/api/trips").header(HEADER,GROUP.toString()).header("X-MFA-Verified","true")
+                .with(authentication(login(false,false,"cognito")))).andExpect(status().isOk());
+        verify(scoped).inGroup(argThat(identity -> !identity.systemAdminMfaVerified()),eq(GROUP),any());
+        // Real registry enforcement was verified in 3C-1; this fixture only verifies the evidence passed in.
+    }
+
+    @Test void staleTokenOrWrongProviderNeverRoutes() throws Exception {
+        mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())
+                .with(authentication(login(true,true,"cognito")))).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())
+                .with(authentication(login(true,false,"other")))).andExpect(status().isUnauthorized());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void registryDenialCannotFallBackToDefaultDatasource() throws Exception {
+    	doThrow(new GroupDatabaseRouter.AccessDenied())
+        .when(scoped).inGroup(any(), any(), any());
+        mvc.perform(get("/api/trips").header(HEADER,GROUP.toString())
+                .with(authentication(login(true,false,"cognito")))).andExpect(status().isForbidden());
+    }
+
+    @Test void allOtherBusinessAndParticipantRoutesAndMutationsAreDenied() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        for (String path : List.of("/api/trips/9","/api/players","/api/courses","/api/participant","/api/system/groups")) {
+            mvc.perform(get(path).with(auth).header(HEADER,GROUP.toString())).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/trips").with(auth).with(csrf()).header(HEADER,GROUP.toString()))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(scoped);
+    }
+
+    @Test void sessionAndPermissionsDoNotOpenGroupScope() throws Exception {
+        var auth = authentication(login(true,false,"cognito"));
+        mvc.perform(get("/api/auth/session").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.mfaEvidence").value("VERIFIED"));
+        mvc.perform(get("/api/auth/permissions").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.systemAdministrator").value(true))
+                .andExpect(jsonPath("$.authorizedGroups").isEmpty());
+        verifyNoInteractions(scoped);
+    }
+}

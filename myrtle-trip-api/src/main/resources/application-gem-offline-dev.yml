@@ -1,0 +1,8 @@
+# Explicitly selected offline developer workflow only. No network login.
+server:
+  address: 127.0.0.1
+  port: 8080
+  forward-headers-strategy: none
+gem:
+  mail:
+    mode: capture
